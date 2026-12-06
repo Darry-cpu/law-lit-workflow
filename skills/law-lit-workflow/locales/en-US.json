@@ -1,4 +1,4 @@
 {
   "displayName": "Law Literature Workflow",
-  "brief": "End-to-end pipeline: CNKI core-journal search, Zotero intake, close reading, evidence mapping, review drafting, citation formatting, Word output"
+  "brief": "End-to-end pipeline: CNKI core-journal search, PDF download to a per-task subfolder (Downloads / 知网文献 / date_topic), close reading, evidence mapping, review drafting, citation formatting, Word output"
 }

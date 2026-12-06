@@ -1,11 +1,11 @@
 ---
 name: law-lit-workflow
-description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大核心期刊白名单、近五年、排除学位论文）→ Zotero 入库 → PDF 转 Markdown 精读 → 多文档综合 → 证据映射 → 文献综述/整篇论文/实证论文写作（十余个配套 skill 编排）→ 法学引注规范化 → 产出 Word。当用户说"按工作流检索论文""跑文献工作流""写法学文献综述""综述工作流""写实证论文"或给出研究主题要求完成检索到成稿的全流程时使用。
+description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大核心期刊白名单、近五年、排除学位论文）→ PDF 下载至本次任务子文件夹（Downloads\知网文献\日期_主题）→ PDF 转 Markdown 精读 → 多文档综合 → 证据映射 → 文献综述/整篇论文/实证论文写作（十余个配套 skill 编排）→ 法学引注规范化 → 产出 Word。当用户说"按工作流检索论文""跑文献工作流""写法学文献综述""综述工作流""写实证论文"或给出研究主题要求完成检索到成稿的全流程时使用。
 ---
 
 # 法学文献综述端到端工作流
 
-流水线 + 约束叠加的编排。主线：**检索 → 入库 → 转 MD → 页码锚点 → 精读 → 综合 → 映射 → 写作 → 引注 → Word → 去 AI 味＋版式清理 → 交付校验**；
+流水线 + 约束叠加的编排。主线：**检索 → 下载存盘 → 转 MD → 页码锚点 → 精读 → 综合 → 映射 → 写作 → 引注 → Word → 去 AI 味＋版式清理 → 交付校验**；
 `paper-orchestration` 是写作段总控，`csl-citation` / `writing-law` 是引注与文体的约束层。
 
 ## 硬参数与硬门控
@@ -26,7 +26,7 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 |------|--------|--------|
 | P0 选题确认 | brainstorming-research（对话式，一次一问）＋ humanities-thesis 阶段零 ＋ 四问过滤（选题硬门槛） | `plan/project-overview.md`、`plan/outline.md`、`plan/progress.md` |
 | P1 检索 | cnki-mcp ＋ 本 skill 期刊白名单 | `plan/literature-search.md`（候选表，用户筛选） |
-| P2 入库与全文 | cnki-dl（知网 PDF 下载）＋ zotero-mcp（挂附件）＋ 用户 Connector/丢 PDF 兜底 | Zotero 条目+附件；`plan/sources.md`（D编号↔Zotero key↔PDF路径↔MD路径） |
+| P2 下载与全文 | cnki-dl（知网 PDF 下载到本次任务子文件夹）＋ 用户自备 PDF 兜底 | PDF 存 `%USERPROFILE%\Downloads\知网文献\<日期_主题>\`；`plan/sources.md`（D编号↔PDF 绝对路径↔MD路径） |
 | P3 转 Markdown | `mdconvert.py`（系统 Python） | `reading/D编号_短题名.md` |
 | **P3.5 页码锚点** | `pdfpages.py`（**$MIMO_PYTHON**） | **`reading/paged/D编号_*.md`（精读主源）** |
 | P4 单篇精读 | paper-reading（法学适配，见下） | `reading/cards/D编号_精读卡.md` |
@@ -39,9 +39,12 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 | **P9.5 交付校验** | `papercheck` / `citecheck` / `docxcheck` ＋ **渲染看图** ＋ 四问回头看/投稿前五查（人工结构质检） | 校验通过记录 |
 
 目录约定：`plan/`、`reading/`、`reading/paged/`、`reading/cards/`、`synthesis/`、`output/` 均建在当前项目/会话工作目录下。
+**PDF 不进项目**：论文 PDF 存在本地下载根目录 `%USERPROFILE%\Downloads\知网文献\` 下**本次任务的子文件夹**
+`<YYYY-MM-DD>_<研究主题>\`，每次任务一格、互不混放（见速查「PDF 的存放与读取」）；项目内只留派生物。
 
-**断点续作**：跨会话中断时，先把 `plan/HANDOVER.md` 写全（进度表、已确认的作者决策、工具坑、各阶段产物路径），
-新会话第一件事读它，不要重跑已完成阶段。该文件是本工作流的固定产出物之一。
+**断点续作**：跨会话中断时，先把 `plan/HANDOVER.md` 写全（进度表、已确认的作者决策、工具坑、各阶段产物路径、
+**本次任务 PDF 子文件夹的绝对路径**），新会话第一件事读它，不要重跑已完成阶段。该文件是本工作流的固定产出物之一。
+续作**沿用 HANDOVER 里记的那个子文件夹，不再新建**——新建子文件夹只发生在新任务开始时。
 
 ---
 
@@ -86,8 +89,11 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 8. **检索日志（可复现性要求）**：候选表之外，另在 `plan/literature-search.md` 头部记录本次检索日志——
    研究问题（一句话）/ 检索串（完整布尔查询，含引号与分组括号）/ 检索数据库（逐一点名）/ 执行日期 /
    纳入与排除标准 / 保留的种子文献（用于前后引证追踪）。检索日志缺失不进入下一步。
-9. **停下让用户筛选确认**，确认后逐条 `zotero-mcp_write_item`（action=create, itemType=journalArticle，
-   含 title/creators/publicationTitle/date/url/tags），把 itemKey 登记进 `plan/sources.md`。
+9. **停下让用户筛选确认**；确认后先建本次任务的 PDF 子文件夹
+   `%USERPROFILE%\Downloads\知网文献\<YYYY-MM-DD>_<研究主题>\`（当天日期＋P0 已定的研究问题短名），
+   把绝对路径写在 `plan/sources.md` 顶部，再把入选文献逐条登记进去
+   （D编号、题录、刊名年期、知网链接、所属体系），链接列即 P2 批量下载的输入。
+   同一主题第二次跑仍是**新日期、新文件夹**；只有从 HANDOVER 续作时才沿用旧的那个。
 
 ### 期刊白名单（三体系并集，规范化）
 
@@ -104,8 +110,8 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 
 ## P3 PDF → Markdown
 
-- **输入 PDF 来自 Zotero 附件路径**（`attachments[].path`，见速查「PDF 的获取、存放与读取」）——
-  不要从项目文件夹或聊天临时路径读。
+- **输入 PDF 来自本次任务的下载子文件夹**（`%USERPROFILE%\Downloads\知网文献\<日期_主题>\`，绝对路径登记在
+  `plan/sources.md` 的 PDF 路径列，见速查「PDF 的存放与读取」）——不要从项目文件夹或聊天临时路径读。
 - **写正文时直接使用中文标点**（，。；：？！""），不要先写英文标点再事后转换——
   事后转换极易漏项（引号、括号等），且转换脚本本身可能引入新错误（2026-10-29两轮实测教训）。
 - **`.doc` 老格式 markitdown 读不了**：先用 LibreOffice 转 `.docx` 再读
@@ -122,7 +128,7 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 - 工具：**本技能自带** `<本技能目录>\scripts\pdfpages.py`
   **须用 `$MIMO_PYTHON` 运行**（它装了 pypdf；系统 Python 没有 pypdf）。
 - 用法：`& $MIMO_PYTHON <本技能目录>\scripts\pdfpages.py 输出.md 输入.pdf --start <印刷页首页码> --expect <预期页数>`
-- 输入 PDF 同样来自 **Zotero 附件路径**（同上，见速查），不要从项目文件夹或聊天临时路径读。
+- 输入 PDF 同样来自 **本次任务的下载子文件夹**（路径取自 `plan/sources.md`，同上，见速查），不要从项目文件夹或聊天临时路径读。
 - 期刊抽印件的物理页与印刷页通常一一对应：`物理页 n → 印刷页 start + n - 1`。
   `--expect` 用于校验该假设：**数字对不上就必须查**（实测 D06、D08 各多 1 页，查明是该期整册
   英文摘要页，不属文章本体，引用时须忽略；而 D01、D25 末页是文章自己的英文摘要，**不能忽略**）。
@@ -131,8 +137,9 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
   （文字更连贯但无页码）。已知抽取瑕疵须回查 PDF：部分 PDF 丢阿拉伯数字（D06、D08）、
   脚注页眉年份变乱码（D16）、双栏表格错行（D10）。
 - **页码缺补**：cnki-mcp 对《青年研究》《上海教育科研》《政治与法律》《北京行政学院学报》等
-  实测返回 `pages: null`。此时**优先让 Zotero Connector 抓取**——插件抓回的元数据往往比 cnki-mcp
-  更完整（实测 6 篇缺页码全部由此补齐）。
+  实测返回 `pages: null`。此时**从知网摘要页的「引用／导出参考文献」取 GB/T 7714 引文（含页码），
+  或直接看 PDF 刊眉与首页核对**；仍缺则请用户从知网页面复制引文补入。
+  （作者自己装了 Zotero 也可用其 Connector 抓取，见速查末尾可选附注——主流程不依赖它。）
 
 ## P4 单篇精读（paper-reading 法学适配）
 
@@ -428,7 +435,7 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
   **报错可照做，不会只说一句"缺依赖"。**
 - 自检**不含网络检索**：P1 的探路须单独验证——
   `get-info-by-detail` 能返回含摘要的题录即视为通过（见 P1 第 1 步）。
-- 无网络、无 Zotero 时也能跑（冒烟段全部使用样例夹具）。
+- 无网络、无文献管理软件时也能跑（冒烟段全部使用样例夹具）。
 
 ---
 
@@ -534,52 +541,64 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 
 ### cnki-dl（知网 PDF 下载，P2 阶段主力）
 
-- 工具名 `download_papers`（服务器名 `cnki-dl`），参数 `urls`（摘要页 URL 列表）与 `out_dir`（可选）。
+- 工具名 `download_papers`（服务器名 `cnki-dl`），参数 `urls`（摘要页 URL 列表）与 `out_dir`
+  （目标文件夹，**必须传本次任务子文件夹 `C:\Users\<user>\Downloads\知网文献\<日期_主题>`**；
+  不要传根目录 `Downloads\知网文献` —— 一次任务的 PDF 单独一格，不与其他任务混放）。
 - **与 cnki-mcp 的关系**：cnki-mcp 只检索不下载；cnki-dl 复用 cnki-mcp 的浏览器登录状态
   （`C:\Users\<user>\.cnki-mcp` 档案），**无需单独 login**——cnki-mcp 探路成功后即可直接用。
 - URL 来源：P1 候选表 `plan/literature-search.md` 的"链接"列，或检索结果里的
   `https://kns.cnki.net/kcms2/article/abstract?v=...`。
-- 默认保存到 `<数据盘>\知网文献\`，文件名"标题_作者.pdf"；下载时会短暂弹出浏览器窗口，
+- 保存到本次任务子文件夹 `%USERPROFILE%\Downloads\知网文献\<日期_主题>\`（即 `C:\Users\<user>\Downloads\知网文献\<日期_主题>\`），文件名"标题_作者.pdf"；下载时会短暂弹出浏览器窗口，
   若弹出安全验证须请用户在窗口中完成。
 - **一次调用可传多个 URL**（工具内部每篇间隔 5 秒）；单篇失败不中断批次，按返回报告核对。
-- 下载完成后必须立刻挂 Zotero（见下方「PDF 的获取、存放与读取」），不得让 PDF 只留在下载目录。
+- 下载完成后立刻核对齐全性（篇数、文件名是否可读），并把**每个 PDF 的绝对路径登记进
+  `plan/sources.md` 的 PDF 路径列**——不要只把文件留在下载目录而不登记。
 - 登录态过期表现：页面跳"安全验证"且用户完成后仍失败 → 让用户重新 `cnki-mcp_login` 后重试。
 **实测坑（2026-10-29）**：
 - **下载报 `WinError 32 文件锁`** → cnki-mcp 的 Chrome 进程占着浏览器档案，先 `Stop-Process -Name chrome -Force` 再下载。
-- **文件名含弯引号（""）或特殊符号** → MCP 的 `write_item action=import` 报 `File not found`，先把 PDF 复制为 ASCII 文件名再导入 Zotero。
-- 手动命令行备用：
-  `"<数据盘>\知网文献\_scripts\cnki-downloader\.venv\Scripts\python.exe" "<数据盘>\知网文献\_scripts\cnki-downloader\download.py" <URL...>`
+- **文件名含弯引号（""）或特殊符号** → 后续 shell 命令与转换脚本的路径参数常因此报错，先重命名为去符号的短名（如 `D05_作者_短题名.pdf`）再转 MD。
+- 手动命令行备用（**`--out` 必须显式指向下载文件夹**；不带则存回下载器自身默认的 `<数据盘>\知网文献\`。
+  脚本安装位置 `<数据盘>\知网文献\_scripts\` 与输出目录无关）：
+  `"<数据盘>\知网文献\_scripts\cnki-downloader\.venv\Scripts\python.exe" "<数据盘>\知网文献\_scripts\cnki-downloader\download.py" --out "C:\Users\<user>\Downloads\知网文献\<日期_主题>" <URL...>`
 
-### zotero-mcp
+### 可选：zotero-mcp（作者自用，不参与主流程）
+
+> 本流程**不以 Zotero 为前提**：PDF 放在本地下载文件夹即可。不得因 Zotero 未启动、未登录或未配置
+> 而阻塞、跳过或降级任何阶段（尤其不得跳过 P3.5 与 P9.5）。以下仅供作者自己想用 Zotero 时参考。
 
 - 工具名带 `zotero-mcp_` 前缀；**Zotero 必须开着**（关掉则调用报 fetch failed，重开约 2 秒恢复，无需重启引擎）。
 - `add_by_identifier` 不认知网链接（用 `write_item` 建条目）；本地 PDF 用 `write_item action=import + filePath` 挂附件。
-- **Connector 会新建条目**：若先手工 `write_item` 建了条目、用户再用 Zotero Connector 下载 PDF，
-  **插件会另建一套重复条目**。两种正确做法（择一）：①只用 Connector（让插件建条目并抓元数据，
-  元数据通常比手工更全，**含 cnki-mcp 给不出的页码**）；②手工建条目后，**下载前明确告知用户不会产生重复**，
-  下载后立刻查重并把 PDF 重新挂到手工条目、清掉重复项。
-- 建条目后把 itemKey 登记进 `plan/sources.md`；集合用 `create_collection` + `add_items_to_collection`。
+- **Connector 会新建条目**：先手工建条目、再用 Connector 下载 PDF 会另建一套重复条目，须事后查重合并。
+- 用了 Zotero 时，可在 `plan/sources.md` 加一列 itemKey（可选列，主流程不读它）。
 
-### PDF 的获取、存放与读取（唯一权威位置＝Zotero 文件库）
+### PDF 的存放与读取（唯一权威位置＝下载根目录下本次任务的子文件夹）
 
-- **作者规则（2026-10-08 确认）：整个工作流全程只从 Zotero 文件库读取 PDF；
-  不得把 PDF 复制进项目文件夹**（`reading\pdf\` 之类的副本一律不要）。
-  项目里只保留**派生物**：`reading\*.md`（转 MD）与 `reading\paged\*.md`（页码锚点）。
-- **任何来源的 PDF（cnki-dl 下载／Connector 下载／用户交回／聊天临时补给），到手第一件事是挂进 Zotero 对应条目**：
-  `zotero-mcp_write_item action=import + parentItemKey + filePath`，
-  然后**立即用 `zotero-mcp_get_item_details` 回查 `attachments[].path`**——
-  之后 P3／P3.5 一律从这个路径读 PDF。
-  实测教训：D15 的全文 PDF 由用户聊天临时补给，当时没挂 Zotero、只在临时路径用了一次，
-  文件被清理后即告丢失。
-- **找 PDF 先查 Zotero**：`zotero-mcp_search_library` 定位条目 → `attachments[].path` 给出绝对路径。
-  **不要猜文件夹，也不要去聊天临时路径找**——按作者规则，那里不是存放位置。
+- **作者规则（2026-12-07 二次修订）：下载的论文 PDF 存在本地下载根目录
+  `C:\Users\<user>\Downloads\知网文献\` 之下，并且**每次任务一个独立子文件夹**：
+  `<YYYY-MM-DD>_<研究主题>\`（如 `2026-12-07_认罪认罚从宽的规范性审查\`）。
+  整个工作流全程只从本次任务的这个子文件夹读取 PDF，不得把 PDF 复制进项目文件夹**
+  （`reading\pdf\` 之类的副本一律不要）。项目里只保留**派生物**：
+  `reading\*.md`（转 MD）与 `reading\paged\*.md`（页码锚点）。
+- **命名与隔离规则（2026-12-07 用户定）**：
+  ① 日期取任务开始当天 `YYYY-MM-DD`，主题取 P0 已确认的研究问题短名（去标点、≤20 字）；
+  ② **不同任务绝不共用一个子文件夹**，同一主题隔几天再跑也是新日期、新文件夹；
+  ③ **续作例外**：从 `plan/HANDOVER.md` 接续已有任务时**沿用旧子文件夹**，不新建、不搬动已下载的 PDF；
+  ④ 该路径写在 `plan/sources.md` 顶部，且每条 PDF 的路径列都是**该子文件夹内的绝对路径**，P3／P3.5 照此读取。
+  作者临时指定别处（如桌面）时先问清路径，并按同一命名规则在该处建任务子文件夹。
+- **任何来源的 PDF（cnki-dl 下载／用户自备／聊天临时补给），到手第一件事是归入本次任务的子文件夹，
+  然后把绝对路径登记进 `plan/sources.md` 的 PDF 路径列**——之后 P3／P3.5 一律照这个路径读 PDF。
+  实测教训：D15 的全文 PDF 由用户聊天临时补给，当时只用了一次性临时路径、既没归入固定文件夹
+  也没登记，文件被清理后即告丢失。
+- **找 PDF 一律查 `plan/sources.md` 的 PDF 路径列**。**不要猜文件夹，也不要去聊天临时路径找**
+  ——按作者规则，那里不是存放位置。
 - **工作流完成后的修改**：由操作者自己另行提供文件（放哪里由操作者指定），工作流不主动复制或移动。
-- 获取渠道（2026-10-17 更新）：
+- 获取渠道（2026-12-07 更新）：
   ①**知网文献首选 `cnki-dl` 批量下载**（P1 用户确认候选表后，拿链接列调 `download_papers`，
-  到手后立即挂 Zotero）；②Zotero Connector（元数据通常更全、能补齐 cnki-mcp 给不出的页码，
-  适合对元数据质量要求高的场合，注意 Connector 会新建条目防重复）；③用户在浏览器下载后交回或
-  聊天补给（兜底）。Chrome for Testing 实测无法打开知网下载界面、无法装 Connector，别尝试；
+  `out_dir` 指向本次任务子文件夹）；②用户在浏览器自行下载后交回或聊天补给（兜底，到手后归入同一子文件夹）。
+  Chrome for Testing 实测无法打开知网下载界面、无法装 Connector，别尝试；
   cnki-dl 用独立浏览器档案绕开了这一限制。
+- **不入库、不上传**：本流程不再把 PDF 导入 Zotero 或任何第三方文献库；题录信息
+  （题名／作者／刊名／年卷期／页码）直接记进 `plan/sources.md`，引注时照抄。
 - 存在"用户浏览器登录知网 ↔ 检索浏览器登录态"互踢风险：靠 P1 的**探测登录提醒**兜底。
 
 ### 文件与渲染的常见坑
