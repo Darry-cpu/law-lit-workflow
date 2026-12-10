@@ -54,7 +54,7 @@ TEMP_PREFIX = "cnki_dl_"
 PS_LIST = (
     "Get-CimInstance Win32_Process | "
     "Where-Object { $_.Name -match 'chrome|python|node|cnki-mcp' } | "
-    "Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"
+    "Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | ConvertTo-Json -Compress"
 )
 
 
@@ -115,6 +115,37 @@ def classify(procs: list[dict]) -> dict:
     dl_sorted = sorted(dl_servers, key=lambda pid: str(by_pid[pid].get("CreationDate") or ""))
     dl_dup = dl_sorted[:-1] if len(dl_sorted) > 1 else []
 
+    # cnki-mcp 的重复实例：每个实例 = 一个 serve 根进程 + 其子孙。
+    # 桌面端每次新建会话/重载都会新起一个，旧的从不退出；多实例会互相抢同一份浏览器档案
+    # （Chromium 单例锁），导致"明明已登录却全部超时"。
+    def root_of(pid: int) -> int:
+        cur = pid
+        seen = set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            parent = by_pid.get(cur, {}).get("ParentProcessId")
+            parent = int(parent) if parent else 0
+            # 只有当父进程也是 serve 链上的进程时才继续上溯
+            if parent in servers:
+                cur = parent
+                continue
+            break
+        return cur
+
+    roots = {}
+    for pid in servers:
+        roots.setdefault(root_of(pid), []).append(pid)
+    inst = [
+        {
+            "root": r,
+            "members": sorted(m),
+            "created": str(by_pid[r].get("CreationDate") or ""),
+        }
+        for r, m in roots.items()
+    ]
+    inst.sort(key=lambda d: d["created"])
+    mcp_dup = [d["root"] for d in inst[:-1]] if len(inst) > 1 else []
+
     return {
         "by_pid": by_pid,
         "servers": sorted(servers),
@@ -124,6 +155,8 @@ def classify(procs: list[dict]) -> dict:
         "orphans": sorted(orphans),
         "dl_servers": sorted(dl_servers),
         "dl_dup": sorted(dl_dup),
+        "instances": inst,
+        "mcp_dup": mcp_dup,
     }
 
 
@@ -181,11 +214,19 @@ def main() -> int:
 
     print("== 2. 检索服务（cnki-mcp）==")
     if info["servers"]:
-        print(f"  服务进程：{info['servers']}；驱动：{info['drivers'] or '无'}")
+        insts = info["instances"]
+        print(f"  实例 {len(insts)} 个（每个实例由 .exe + uv 启动器若干层组成）；驱动：{info['drivers'] or '无'}")
+        for d in insts:
+            print(f"    root={d['root']} 进程={d['members']} 创建={d['created']}")
+        if len(insts) > 1:
+            issues += 1
+            print(f"  ⚠ 存在 {len(insts)} 个并存实例（多余 {len(info['mcp_dup'])} 个）："
+                  "多实例会互抢同一份浏览器档案，表现为「明明已登录却全部超时」")
+            print("     处置：--fix 会保留最新实例、结束其余实例；之后不要反复重载")
         if info["live_chrome"]:
-            print(f"  其浏览器主进程：{info['live_chrome']}（正常，勿杀）")
+            print(f"  活链浏览器主进程：{info['live_chrome']}（属于某个实例，--fix 不会误杀）")
         else:
-            print("  ⚠ 服务在、但没有浏览器：说明上次 login 半途中断")
+            print("  ⚠ 有实例但没有浏览器：可能卡在 auth.ensure_login 的无头预检（抢档案单例锁）")
             issues += 1
     else:
         print("  ⚠ 没有活着的 cnki-mcp 服务（桌面端未启动或已停止）")
@@ -219,8 +260,8 @@ def main() -> int:
     if args.fix or args.restart_mcp:
         print("\n== 执行清理 ==")
         if args.fix:
-            n = sum(1 for pid in info["orphans"] + info["dl_dup"] if kill(pid))
-            print(f"  已清僵尸进程 {n} 个")
+            n = sum(1 for pid in info["orphans"] + info["dl_dup"] + info["mcp_dup"] if kill(pid))
+            print(f"  已清僵尸进程 {n} 个（孤儿浏览器／重复下载服务／多余检索实例）")
             for p in res:
                 shutil.rmtree(p, ignore_errors=True)
             if res:
@@ -237,7 +278,8 @@ def main() -> int:
     elif args.restart_mcp:
         print("结论：服务链已结束。请到设置里重开该 MCP 服务器，再 login 一次。")
     elif args.fix:
-        print("结论：僵尸已清。若检索仍超时，说明活服务处于“半截会话”，需 --restart-mcp 或到设置里重开。")
+        print("结论：已清理。若检索仍超时，检查是否又长出新实例（本脚本可重复跑），"
+              "或确认补丁版 tool_registry 已装进 venv。")
     else:
         print("结论：发现上述问题。先 --fix；若检索仍超时，再 --restart-mcp。")
     return 0 if issues == 0 else 1
