@@ -38,6 +38,12 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 | **P9.4 去 AI 味＋版式清理** | `legal-paper-framework-humanizer-zh` ＋ `stripbold.py` ＋ `md2docx.py` | **另存** `output/×××_去AI味版.md` / `.docx`（不覆盖原稿） |
 | **P9.5 交付校验** | `papercheck` / `citecheck` / `docxcheck` ＋ **渲染看图** ＋ 四问回头看/投稿前五查（人工结构质检） | 校验通过记录 |
 
+> **P1→P2 的顺序不可颠倒（2026-12-10 端到端实测确认）**：下载器要读检索浏览器的 Cookies，
+> 而该浏览器会独占锁定它们。正确协议是四步：**① 检索全部做完、把本轮 URL 全部拿到手
+> → ② `logout` 释放档案（不是 `Stop-Process` 杀进程）→ ③ 批量下载（脚本检测到档案空闲时
+> 直接使用原档案，登录态完整）→ ④ 需要继续检索再 `login`**。边检索边下载必撞 `WinError 32`；
+> 此时也不要盲目杀 chrome（会连带毁掉检索会话）。
+
 目录约定：`plan/`、`reading/`、`reading/paged/`、`reading/cards/`、`synthesis/`、`output/` 均建在当前项目/会话工作目录下。
 **PDF 不进项目**：论文 PDF 存在本地下载根目录 `%USERPROFILE%\Downloads\知网文献\` 下**本次任务的子文件夹**
 `<YYYY-MM-DD>_<研究主题>\`，每次任务一格、互不混放（见速查「PDF 的存放与读取」）；项目内只留派生物。
@@ -61,16 +67,32 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
    1. **探路**：调 `get-info-by-detail`（任一已知题名），按返回分流——
       - **正常返回记录（且含摘要）→ 会话有效＋机构权限有效 → 直接进入检索，全程不要再调 `login`；**
       - 报 `please call login before using browser tools` → **会话未初始化**：
-        **调一次 `login`**，然后等 30–60 秒重新探路。注意 `login` 可能返回
-        `{"success":true,"profile":...}`，也可能返回 `-32001 Request timed out`——
-        **两者都算初始化成功**（超时时浏览器仍会被拉起来，`Get-Process` 可见
-        "Google Chrome for Testing"），关键是探路后来能不能返回数据。
-      - 返回 `-32001` 但**信息不是** `please call login...` → 引擎/串行队列忙：
-        等 30–60 秒**直接重试探路，不要重复调 `login`**（重复调用只会加剧排队）。
-   2. **机构权限判断**：探路返回的详情**含摘要正文**即视为机构态有效；
+        **调一次 `login`**，然后等 30–60 秒重新探路。
+      - 返回 `-32001 Request timed out` → 引擎忙或冷启动未完成：等 30–60 秒**直接重试探路，
+        不要重复调 `login`**（重复调用只会加剧排队）。
+   2. **`-32001` 不等于「初始化成功」（2026-12-10 实测修正，旧说法已被推翻）**：
+      旧版本此处写「`login` 返回 `{"success":true}` 与 `-32001` **两者都算初始化成功**」，实测不成立。
+      `login` 超时往往只因**冷启动＋知网首页加载超过工具的 30 秒上限**；若服务端在超时被掐断时
+      **只完成了浏览器启动、却没拿到页面句柄**，就形成「半截会话」：服务进程活着、`logout` 能秒回
+      （它不碰页面）、浏览器窗口也显示已登录，但所有依赖页面的调用永久超时。
+      **判据只有一个——探路能不能返回数据**，不看 `login` 自己的返回。
+   3. **半截会话的识别与处置（关键，勿跳过）**：
+      1. 先跑体检脚本（只读，不改动任何东西）：
+         `& $MIMO_PYTHON <本技能目录>\scripts\cnki_preflight.py`
+         它分别报告：服务链是否完整（服务／Playwright 驱动／浏览器）、浏览器是否属于该服务链、
+         有无孤儿浏览器、`cnki-dl` 的 `server.py` 是否堆了重复实例。
+      2. **不要一上来就杀浏览器**：若浏览器正属于活着的服务链，杀掉只会强制冷启动，
+         把本来可用的会话一起搞坏（实测：清掉活链的浏览器后，重新 `login` 同样超时）。
+      3. 若 preflight 显示「服务在、浏览器在、窗口标题为『中国知网』、进程 `Responding=True`」，
+         而探路仍超时 → 服务端处理线程已卡死。**唯一的解是让这个服务实例重建**：
+         在桌面端设置里把 `cnki-mcp` 服务器**关掉再打开**（或重启应用），然后 `login` 一次。
+         `cnki_preflight.py --restart-mcp` 可代为结束后台链路，但**桌面端不会自动重新拉起**，
+         仍需到设置里手动重载，否则工具直接变成 `Not connected`。
+      4. **连续失败两次即停止重试**，改按第 3 条处置。反复 `login` 只是在给同一个卡死的队列续命。
+   4. **机构权限判断**：探路返回的详情**含摘要正文**即视为机构态有效；
       若只给题名与题录、给不出摘要，或提示试用/登录 → 提示用户在 Chrome for Testing 窗口重登，
       等确认后再检索。
-   3. 一旦探路成功，本阶段余下检索一律不再碰 `login`。
+   5. 一旦探路成功，本阶段余下检索一律不再碰 `login`。
 
 2. **第一轮（白名单×核心来源）**：`advanced-search`，**检索词用 `subject`（主题字段：篇名+关键词+摘要）——
    不要用 `keywords`（作者关键词精确匹配，召回极低，实测近乎为 0）**；`year_from` 与 `year_to` **必须同时传**
@@ -502,6 +524,7 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 | `fixquotes.py` | 半角引号成对转全角；遇奇数个（未配对）时拒绝写入并报告行号 | `$MIMO_PYTHON` |
 | `stripbold.py` | 去除正文 `**…**` 加粗，自动保留「摘要：」「关键词：」 | `$MIMO_PYTHON` |
 | `carddigest.py` | 按章节抽取精读卡指定节（自查字段齐备性用，**不当综合底料**） | `$MIMO_PYTHON` |
+| `cnki_preflight.py` | 知网工具链体检与复位：服务链／孤儿浏览器／重复 `cnki-dl` 服务／临时目录；`--fix` 只清僵尸，`--restart-mcp` 结束卡死的检索服务链 | `$MIMO_PYTHON` |
 
 **脚本缺失时的降级规则**：安装包不完整、`scripts\` 目录找不到时，**按本 SKILL.md 对应阶段的文字步骤手工执行**，
 不得因为缺脚本就跳过 **P3.5 页码锚点**或 **P9.5 交付校验**这两个门控；
@@ -524,7 +547,10 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 ### cnki-mcp
 
 - **先按 P1 第 1 步"探测登录态"**：探路用 `get-info-by-detail`；只有它报
-  `please call login...` 才调 `login`（可能成功、也可能 `-32001` 超时，**两者都算初始化成功**）。
+  `please call login...` 才调 `login`。
+  **`login` 的返回码不可作为成功判据**（`-32001` 超时同样可能出现，且可能是「半截会话」的开端），
+  唯一判据是**随后的探路能否返回数据**；连续两次探路超时即停止重试，
+  跑 `scripts\cnki_preflight.py` 并按 P1 第 3 条处置（多半须到设置里重载该 MCP 服务器）。
   探路一旦成功，本阶段余下检索不要再碰 `login`。限速 1 次/秒、每日 1000 配额。
 - `source_types` 枚举只有 AMI/CSCD/CSSCI/EI/SCI/WJCI/北大核心（**没有 CLSCI**，故白名单必须客户端过滤）。
 - 单篇详情：题名精确 → `get-info-by-detail`（返回题录＋摘要＋DOI，最好用）；已知 URL → `get-info-from-url`。
@@ -535,31 +561,60 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
   `please call login...`，**不能当"本地表探活"用**；探路只用 `get-info-by-detail`。
   **集刊（如《刑法论丛》）不要走 `list-journal`**：其 ISSN 常是伪号（`1998-2026` 之类），
   报 `Journal not found`；主编与出版社须由作者提供或查纸质版。
-- **报 `Request timed out` 时不要重开会话**：等 30–60 秒重探即可；首个调用会占住串行队列，
-  连续超时多属排队现象，此时**重复调 `login` 只会加剧排队**。
+- **报 `Request timed out` 时分两种情形，处置不同**：
+  （a）**引擎排队**——首个调用占住串行队列，等 30–60 秒重探即可，此时重复调 `login` 只会加剧排队；
+  （b）**半截会话**——等多久都不恢复，且 `logout` 能秒回成功、preflight 显示服务链完整、
+  浏览器窗口标题正常、进程 `Responding=True`。这是服务端处理线程卡死，等与重试都无效，
+  必须让该服务实例重建（P1 第 3 条）。**判据是"等过一次仍不通 ⇒ 按 (b) 处理"，不要连续重试拖时间。**
 - **`keywords` 参数弃用**（见 P1 第 2 步）。
 
 ### cnki-dl（知网 PDF 下载，P2 阶段主力）
 
 - 工具名 `download_papers`（服务器名 `cnki-dl`），参数 `urls`（摘要页 URL 列表）与 `out_dir`
-  （目标文件夹，**必须传本次任务子文件夹 `C:\Users\<user>\Downloads\知网文献\<日期_主题>`**；
+  （目标文件夹，**必须传本次任务子文件夹 `C:\Users\<用户名>\Downloads\知网文献\<日期_主题>`**；
   不要传根目录 `Downloads\知网文献` —— 一次任务的 PDF 单独一格，不与其他任务混放）。
 - **与 cnki-mcp 的关系**：cnki-mcp 只检索不下载；cnki-dl 复用 cnki-mcp 的浏览器登录状态
-  （`C:\Users\<user>\.cnki-mcp` 档案），**无需单独 login**——cnki-mcp 探路成功后即可直接用。
+  （`%USERPROFILE%\.cnki-mcp` 档案；可用环境变量 `CNKI_MCP_HOME` 覆盖），**无需单独 login**——cnki-mcp 探路成功后即可直接用。
 - URL 来源：P1 候选表 `plan/literature-search.md` 的"链接"列，或检索结果里的
   `https://kns.cnki.net/kcms2/article/abstract?v=...`。
-- 保存到本次任务子文件夹 `%USERPROFILE%\Downloads\知网文献\<日期_主题>\`（即 `C:\Users\<user>\Downloads\知网文献\<日期_主题>\`），文件名"标题_作者.pdf"；下载时会短暂弹出浏览器窗口，
+- 保存到本次任务子文件夹 `%USERPROFILE%\Downloads\知网文献\<日期_主题>\`（即 `C:\Users\<用户名>\Downloads\知网文献\<日期_主题>\`），文件名"标题_作者.pdf"；下载时会短暂弹出浏览器窗口，
   若弹出安全验证须请用户在窗口中完成。
 - **一次调用可传多个 URL**（工具内部每篇间隔 5 秒）；单篇失败不中断批次，按返回报告核对。
 - 下载完成后立刻核对齐全性（篇数、文件名是否可读），并把**每个 PDF 的绝对路径登记进
   `plan/sources.md` 的 PDF 路径列**——不要只把文件留在下载目录而不登记。
 - 登录态过期表现：页面跳"安全验证"且用户完成后仍失败 → 让用户重新 `cnki-mcp_login` 后重试。
-**实测坑（2026-10-29）**：
-- **下载报 `WinError 32 文件锁`** → cnki-mcp 的 Chrome 进程占着浏览器档案，先 `Stop-Process -Name chrome -Force` 再下载。
+**已修好的四处下载故障（2026-12-10 实测定位并修复；脚本已改，勿再按旧坑处理）**：
+
+1. **`WinError 32 另一个程序正在使用此文件`** —— 根因不是笼统的"被占用"，而是 `download.py` 的
+   `prepare_profile()` 要**复制**档案里的 `Default/Network/Cookies` 等文件，而检索用浏览器正以
+   独占方式锁着它们。已改为逐文件容错重试 + SQLite 热拷贝兜底，并在**档案空闲时直接用原档案**
+   （登录态完整）——只有档案被占用时才退回临时副本，且会明确报告"哪些登录信息没复制到"，
+   此时临时副本往往不认登录态（实测页面里查不到机构名）。**因此不要边检索边下载。**
+2. **`It looks like you are using Playwright Sync API inside the asyncio loop`** ——
+   `server.py` 原先在 FastMCP 的异步事件循环里直接调用同步版 Playwright，属结构性错误，
+   与网络、登录无关。已改为**子进程调用 `download.py`**（`subprocess.run`），两边互不干扰，
+   MCP 下载工具恢复可用。
+3. **`Executable doesn't exist at ...\AppData\Local\ms-playwright\chromium-1248\...`** ——
+   本机浏览器实际装在 `D:\ms-playwright`，而 Playwright 默认只找 `%LOCALAPPDATA%\ms-playwright`。
+   已在 `download.py` 增加 `ensure_browser_path()`，自动探测常见位置并回填
+   `PLAYWRIGHT_BROWSERS_PATH`；`server.py` 通过子进程 env 一并传入。
+4. **`未触发下载（最后错误：None）` 且页面标题是「知网节」** —— 早期版本要求页面标题含
+   「中国知网」，而知网文献详情页的真实标题是**「知网节」**，于是正常页面被误判为
+   「摘要页打开异常」。已改为**只排除真正的错误页**（`安全验证`／`验证码`／`404`／`Error`）。
+   （另有资料性例外：少量文献只提供 CAJ、页面无「PDF下载」按钮，仍会报"未触发下载"，
+   这属该文献本身无 PDF，不是故障。）
+
 - **文件名含弯引号（""）或特殊符号** → 后续 shell 命令与转换脚本的路径参数常因此报错，先重命名为去符号的短名（如 `D05_作者_短题名.pdf`）再转 MD。
-- 手动命令行备用（**`--out` 必须显式指向下载文件夹**；不带则存回下载器自身默认的 `<数据盘>\知网文献\`。
-  脚本安装位置 `<数据盘>\知网文献\_scripts\` 与输出目录无关）：
-  `"<数据盘>\知网文献\_scripts\cnki-downloader\.venv\Scripts\python.exe" "<数据盘>\知网文献\_scripts\cnki-downloader\download.py" --out "C:\Users\<user>\Downloads\知网文献\<日期_主题>" <URL...>`
+- 手动命令行备用（MCP 下载工具不可用时的兜底；`--out` 必须显式指向下载文件夹，
+  不带则存回下载器自身默认的 `D:\知网文献\`。脚本安装位置 `D:\知网文献\_scripts\` 与输出目录无关）：
+  ```powershell
+  $env:PLAYWRIGHT_BROWSERS_PATH = "D:\ms-playwright"
+  & "D:\知网文献\_scripts\cnki-downloader\.venv\Scripts\python.exe" `
+    "D:\知网文献\_scripts\cnki-downloader\download.py" `
+    --file urls.txt --out "C:\Users\<用户名>\Downloads\知网文献\<日期_主题>" --delay 4
+  ```
+  用 `--file urls.txt`（每行一个 URL）而不是把长 URL 塞进命令行——知网摘要页的 `v=` 参数很长，
+  在 PowerShell 里极易被截断或改写；`PLAYWRIGHT_BROWSERS_PATH` 这一行不能省。
 
 ### 可选：zotero-mcp（作者自用，不参与主流程）
 
@@ -574,7 +629,7 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 ### PDF 的存放与读取（唯一权威位置＝下载根目录下本次任务的子文件夹）
 
 - **作者规则（2026-12-07 二次修订）：下载的论文 PDF 存在本地下载根目录
-  `C:\Users\<user>\Downloads\知网文献\` 之下，并且**每次任务一个独立子文件夹**：
+  `C:\Users\<用户名>\Downloads\知网文献\` 之下，并且**每次任务一个独立子文件夹**：
   `<YYYY-MM-DD>_<研究主题>\`（如 `2026-12-07_认罪认罚从宽的规范性审查\`）。
   整个工作流全程只从本次任务的这个子文件夹读取 PDF，不得把 PDF 复制进项目文件夹**
   （`reading\pdf\` 之类的副本一律不要）。项目里只保留**派生物**：
