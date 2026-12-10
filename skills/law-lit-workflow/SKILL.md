@@ -10,7 +10,10 @@ description: 法学文献端到端工作流：知网检索（CLSCI/CSSCI/北大�
 
 ## 硬参数与硬门控
 
-- **五年内** = 2021 年至今（cnki advanced-search `year_from=2021`）。
+- **五年内** = **当前年−5 至当前年**，按系统当前年份滚动计算，**不得写死具体年份**
+  （cnki advanced-search 的两个参数：`year_from = 当前年 − 5`、`year_to = 当前年`）；
+  例：当前为 2026 年 → `year_from=2021, year_to=2026`；进入 2027 年自动变 `2022/2027`。
+  每次任务先用系统日期算出这两个值再传，两个参数**必须同时传**（只传 `year_from` 会返回空）。
 - **数量过少** = 白名单内命中 **< 8 篇**时逐级放宽（见 P1）。
 - **永不收录**：硕士/博士学位论文、报纸文章、会议论文。
 - **门控 1（P0）**：brainstorming-research 的"用户未最终确认，不写任何正文"；且 P0 四问过滤（真实存在／尚未解决／有研究价值／现在能完成）**四项全过**，方可进入 P1。
@@ -525,6 +528,7 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 | `stripbold.py` | 去除正文 `**…**` 加粗，自动保留「摘要：」「关键词：」 | `$MIMO_PYTHON` |
 | `carddigest.py` | 按章节抽取精读卡指定节（自查字段齐备性用，**不当综合底料**） | `$MIMO_PYTHON` |
 | `cnki_preflight.py` | 知网工具链体检与复位：服务链／孤儿浏览器／重复 `cnki-dl` 服务／临时目录；`--fix` 只清僵尸，`--restart-mcp` 结束卡死的检索服务链 | `$MIMO_PYTHON` |
+| `cnki_downloader/`（可选组件） | 知网 PDF 下载器＋MCP 外壳：`download.py` 走命令行，`server.py` 包成 `download_papers` 工具。需 playwright，装法见该目录 README | 其自带 venv 或系统 Python |
 
 **脚本缺失时的降级规则**：安装包不完整、`scripts\` 目录找不到时，**按本 SKILL.md 对应阶段的文字步骤手工执行**，
 不得因为缺脚本就跳过 **P3.5 页码锚点**或 **P9.5 交付校验**这两个门控；
@@ -606,15 +610,17 @@ P9.5 之所以排在它后面，是因为去 AI 味会改动字数与措辞、�
 
 - **文件名含弯引号（""）或特殊符号** → 后续 shell 命令与转换脚本的路径参数常因此报错，先重命名为去符号的短名（如 `D05_作者_短题名.pdf`）再转 MD。
 - 手动命令行备用（MCP 下载工具不可用时的兜底；`--out` 必须显式指向下载文件夹，
-  不带则存回下载器自身默认的 `D:\知网文献\`。脚本安装位置 `D:\知网文献\_scripts\` 与输出目录无关）：
+  不带则存回 `~/Downloads/知网文献`。脚本位置与输出目录无关）：
   ```powershell
   $env:PLAYWRIGHT_BROWSERS_PATH = "D:\ms-playwright"
-  & "D:\知网文献\_scripts\cnki-downloader\.venv\Scripts\python.exe" `
-    "D:\知网文献\_scripts\cnki-downloader\download.py" `
-    --file urls.txt --out "C:\Users\<用户名>\Downloads\知网文献\<日期_主题>" --delay 4
+  & "<python>" `
+    "<本技能目录>\scripts\cnki_downloader\download.py" `
+    --file urls.txt --out "<本次任务子文件夹>" --delay 4
   ```
   用 `--file urls.txt`（每行一个 URL）而不是把长 URL 塞进命令行——知网摘要页的 `v=` 参数很长，
-  在 PowerShell 里极易被截断或改写；`PLAYWRIGHT_BROWSERS_PATH` 这一行不能省。
+  在 PowerShell 里极易被截断或改写；`PLAYWRIGHT_BROWSERS_PATH` 这一行在浏览器非默认安装时不能省。
+- **下载器位置**：本技能随附脱敏版于 `scripts\cnki_downloader\`（`download.py` / `server.py` / `README.md`），
+  装法见该目录 README；若本机另有安装副本，两处代码应保持一致，改造后记得回写。
 
 ### 可选：zotero-mcp（作者自用，不参与主流程）
 

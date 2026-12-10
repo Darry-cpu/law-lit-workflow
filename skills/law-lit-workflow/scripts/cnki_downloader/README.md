@@ -1,0 +1,61 @@
+# cnki_downloader —— 知网 PDF 下载器（可选组件）
+
+本目录是 `law-lit-workflow` 的可选组件：配合 `cnki-mcp`（只检索、不下载）把已选文献的 PDF
+抓到本地任务文件夹。**不装也能跑完整工作流**，只是 P2 要多一步手工下载。
+
+## 它解决什么
+
+`cnki-mcp` 只管检索与题录，不提供全文下载。本工具复用它的浏览器登录态，打开知网文献详情页、
+点「PDF下载」，按「标题_作者.pdf」落到指定目录。
+
+- `download.py` —— 下载器本体（命令行，可直接用）
+- `server.py` —— 把它包成 MCP 服务器的外壳（`download_papers` 工具）
+
+## 前置
+
+1. `cnki-mcp` 已在本机 **登录过一次**（登录态存在 `~/.cnki-mcp/profiles/default`）。
+2. Python 3.10+，并装 `playwright`；浏览器已安装：
+   `python -m playwright install chromium`（或指向已有的浏览器目录）。
+3. 若浏览器不在 Playwright 默认位置（`%LOCALAPPDATA%\ms-playwright`），脚本会自动探测
+   `C:/ms-playwright`、`D:/ms-playwright`、`E:/ms-playwright`，也可用环境变量
+   `PLAYWRIGHT_BROWSERS_PATH` 直接指定。
+
+## 用法（命令行，推荐）
+
+```bash
+# urls.txt 每行一个知网摘要页 URL，可带 # 注释
+python download.py --file urls.txt --out "<本次任务子文件夹>" --delay 4
+```
+
+## 环境变量
+
+| 变量 | 作用 | 默认 |
+|---|---|---|
+| `CNKI_MCP_HOME` | 知网浏览器档案根目录 | `~/.cnki-mcp` |
+| `CNKI_DL_OUT` | PDF 默认输出目录 | `~/Downloads/知网文献` |
+| `PLAYWRIGHT_BROWSERS_PATH` | 浏览器安装目录 | 自动探测 |
+
+## 三个必须知道的行为
+
+1. **顺序不可颠倒**：检索浏览器运行时会独占锁定档案里的 `Cookies`，此时只能退用临时副本，
+   而**临时副本带不上登录态**（页面查不到机构名，也就没有「PDF下载」按钮）。
+   正确顺序是：检索做完拿全 URL → `cnki-mcp` 的 `logout` 释放档案 → 下载 → 需要检索再 `login`。
+   脚本检测到档案空闲时会**直接用原档案**，登录态完整。
+2. **详情页标题是「知网节」**，不是「中国知网」。早期版本要求标题含「中国知网」，会把正常页面
+   误判为异常，导致一直报「摘要页打开异常」或「未触发下载」。现在只排除 `安全验证`／`验证码`／`404`／`Error`。
+3. **少量文献只提供 CAJ**，页面没有「PDF下载」按钮，此时报「未触发下载」属资料本身无 PDF，不是故障。
+
+## 作为 MCP 服务器
+
+`server.py` 用子进程调用 `download.py`（**不要**改成直接调用 `download.main()`：MCP 服务器跑在
+asyncio 事件循环里，而 Playwright 的同步 API 在同一循环里会抛
+`It looks like you are using Playwright Sync API inside the asyncio loop`）。
+
+注册方式取决于你的 MCP 客户端，命令行等价于：
+
+```
+<venv>/bin/python server.py
+```
+
+注意单次 MCP 工具调用常有 30 秒上限，而「起浏览器＋开页面＋触发下载」通常超过它。
+**批量下载请走命令行**，MCP 工具适合单篇补漏。
