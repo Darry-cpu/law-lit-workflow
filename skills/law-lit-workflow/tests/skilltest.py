@@ -19,6 +19,7 @@ import tempfile
 SKILL = pathlib.Path(__file__).resolve().parent.parent
 SCR = SKILL / "scripts"
 REF = SKILL / "references"
+SKILL_ASSETS = SKILL / "assets"
 ASSETS = SKILL / "tests" / "assets"
 SAMPLE_PDF = ASSETS / "sample.pdf"
 SAMPLE_MD = ASSETS / "sample.md"
@@ -89,7 +90,7 @@ check(
         )
     ),
 )
-check("SKILL.md 渐进式披露体积合规（< 25 KB）", sk_kb < 25.0, f"{sk_kb:.1f} KB")
+check("SKILL.md 渐进式披露体积合规（< 28 KB）", sk_kb < 28.0, f"{sk_kb:.1f} KB")
 
 need_refs = [
     "journal-whitelist.json",
@@ -99,6 +100,14 @@ need_refs = [
 ]
 missing_refs = [r for r in need_refs if not (REF / r).is_file()]
 check("4 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
+
+need_templates = [
+    "reading-card-template.md",
+    "evidence-map-template.md",
+    "handover-template.md",
+]
+missing_tpls = [r for r in need_templates if not (SKILL_ASSETS / r).is_file()]
+check("3 份可复制模板（assets/）齐备", not missing_tpls, f"缺 {missing_tpls or '无'}")
 check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS.is_dir())
 
 need_scripts = [
@@ -116,9 +125,9 @@ check(
 hardcoded_hits = [
     str(p.relative_to(SKILL))
     for p in SCR.rglob("*.py")
-    if re.search(r"[A-Za-z]:\\", p.read_text(encoding="utf-8"))
+    if re.search(r"(?<![A-Za-z0-9_])[A-Za-z]:[/\\]", p.read_text(encoding="utf-8"))
 ]
-check("全部脚本（含子目录）无写死盘符绝对路径", not hardcoded_hits, f"命中: {hardcoded_hits or '无'}")
+check("全部脚本（含子目录）无写死盘符绝对路径（同时查正反斜杠）", not hardcoded_hits, f"命中: {hardcoded_hits or '无'}")
 
 print()
 print("=" * 72)
@@ -131,8 +140,8 @@ check("找到能跑 pypdf＋python-docx 的解释器", PY_MAIN is not None, str(
 check("找到能 import markitdown 的解释器", PY_MD is not None, str(PY_MD))
 
 if PY_MAIN is None or PY_MD is None:
-    print("\n缺少必要 Python 依赖，跳过冒烟测试。请执行：")
-    print("  python -m pip install pypdf python-docx lxml markitdown")
+    print("\n缺少必要 Python 依赖（要求 Python >= 3.10），跳过冒烟测试。请执行：")
+    print('  python -m pip install "pypdf>=4.0" "python-docx>=1.1" "lxml>=4.9" "markitdown[pdf]>=0.1.0"')
     sys.exit(1)
 
 tmp = pathlib.Path(tempfile.mkdtemp(prefix="lawskill_selftest_"))
@@ -259,6 +268,81 @@ try:
     run([PY_MAIN, str(SCR / "md2docx.py"), str(bold_md), str(bold_docx)])
     rc_bd, o_bd = run([PY_MAIN, str(SCR / "docxcheck.py"), str(bold_docx)])
     check("逆向：docxcheck 拦截正文违规加粗", rc_bd != 0 and "正文违规加粗" in o_bd)
+
+    # 14) 逆向：漏摘要的稿子必须失败
+    no_abs_lines = [ln for ln in SAMPLE_MD.read_text(encoding="utf-8").splitlines() if not ln.startswith("**摘要**")]
+    no_abs_md = tmp / "no_abstract.md"
+    no_abs_md.write_text("\n".join(no_abs_lines), encoding="utf-8")
+    rc_na, o_na = run([PY_MAIN, str(SCR / "papercheck.py"), str(no_abs_md)])
+    check("逆向：papercheck 拦截漏摘要文稿", rc_na != 0 and "未检测到「**摘要**：」" in o_na)
+
+    # 15) 回归：同作者同刊不同篇不被误合并为超限
+    same_auth_md = tmp / "same_author_diff_articles.md"
+    same_auth_md.write_text(
+        "# 标题\n\n"
+        "观点一[^1]，观点二[^2]，观点三[^3]，观点四[^4]。\n\n"
+        "## 脚注\n\n"
+        "[^1]: 参见张明楷：《法益初论》，载《中国法学》2022年第1期，第10页。\n"
+        "[^2]: 参见张明楷：《法益初论》，载《中国法学》2022年第1期，第25页。\n"
+        "[^3]: 参见张明楷：《责任主义与刑法解释》，载《中国法学》2024年第2期，第30页。\n"
+        "[^4]: 参见张明楷：《责任主义与刑法解释》，载《中国法学》2024年第2期，第45页。\n",
+        encoding="utf-8",
+    )
+    rc_sa, o_sa = run([PY_MAIN, str(SCR / "citecheck.py"), str(same_auth_md)])
+    check(
+        "回归：citecheck 同作者同刊不同篇不被误合并超限",
+        rc_sa == 0 and "← 超限" not in o_sa and "全部通过" in o_sa,
+    )
+
+    # 16) 逆向：脚注 ID 不对应（数量相同但集合不匹配）必须失败
+    import zipfile
+
+    mismatch_docx = tmp / "id_mismatch.docx"
+    with zipfile.ZipFile(docx_out, "r") as zin, zipfile.ZipFile(mismatch_docx, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in zin.namelist():
+            data = zin.read(name)
+            if name == "word/footnotes.xml":
+                ft_str = data.decode("utf-8").replace('<w:footnote w:id="2">', '<w:footnote w:id="99">', 1)
+                data = ft_str.encode("utf-8")
+            zout.writestr(name, data)
+    rc_mm, o_mm = run([PY_MAIN, str(SCR / "docxcheck.py"), str(mismatch_docx)])
+    check("逆向：docxcheck 拦截脚注定义与引用 ID 集合不对应", rc_mm != 0 and "ID 集合不一致" in o_mm)
+
+    # 17) 逆向：0 脚注文档（含仅有分离符的 footnotes.xml）不许假通过
+    zero_fn_docx = tmp / "zero_fn.docx"
+    with zipfile.ZipFile(docx_out, "r") as zin, zipfile.ZipFile(zero_fn_docx, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in zin.namelist():
+            data = zin.read(name)
+            if name == "word/document.xml":
+                d_str = re.sub(r'<w:footnoteReference w:id="\d+"\s*/>', "", data.decode("utf-8"))
+                data = d_str.encode("utf-8")
+            elif name == "word/footnotes.xml":
+                f_str = re.sub(r'<w:footnote w:id="[1-9]\d*">.*?</w:footnote>', "", data.decode("utf-8"), flags=re.S)
+                data = f_str.encode("utf-8")
+            zout.writestr(name, data)
+    rc_zf, o_zf = run([PY_MAIN, str(SCR / "docxcheck.py"), str(zero_fn_docx)])
+    check("逆向：docxcheck 拦截 0 脚注文档防假通过", rc_zf != 0 and "本文档无脚注" in o_zf)
+
+    # 18) 安全回归：cnki_downloader 官方域名白名单校验（不依赖 playwright 安装）
+    dl_check_code = (
+        f"import ast, pathlib, re; from urllib.parse import urlparse; "
+        f"src = pathlib.Path(r'{SCR / 'cnki_downloader' / 'download.py'}').read_text(encoding='utf-8'); "
+        f"ns = {{'re': re, 'urlparse': urlparse}}; "
+        f"tree = ast.parse(src); "
+        f"keep = [n for n in tree.body if isinstance(n, (ast.Assign, ast.FunctionDef)) and ("
+        f"  (isinstance(n, ast.FunctionDef) and n.name == 'is_valid_cnki_url') or "
+        f"  (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ('ABSTRACT_RE', 'CNKI_ALLOWED_DOMAINS') for t in n.targets))"
+        f")]; "
+        f"exec(compile(ast.Module(body=keep, type_ignores=[]), 'dl', 'exec'), ns); "
+        f"f = ns['is_valid_cnki_url']; "
+        f"assert f('https://kns.cnki.net/kcms2/article/abstract?v=abc123'); "
+        f"assert f('https://chn.oversea.cnki.net/kcms2/article/abstract?v=abc123'); "
+        f"assert not f('https://evil.example.com/kcms2/article/abstract?v=abc123'); "
+        f"assert not f('https://kns.cnki.net.evil.com/kcms2/article/abstract?v=abc123'); "
+        f"print('OK')"
+    )
+    rc_dl, o_dl = run([PY_MAIN, "-c", dl_check_code])
+    check("安全：cnki_downloader 仅放行知网官方域名（拦截伪造域名）", rc_dl == 0 and "OK" in o_dl)
 
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

@@ -17,11 +17,11 @@
    - `scripts/pdfpages.py` 将 PDF 物理页精确映射为期刊印刷页（`<!-- ===== 印刷页 N ===== -->`），页数失配默认返回非零退出码强制人工核查首末页，且仅剥离页首/页尾页码、保留页中实证表格数字。
    - `scripts/md2docx.py` 原生注入 `word/footnotes.xml` 四要件生成真页下注 Word 文档，原生支持四级标题、仿宋法条块引用（`> `）、学术三线表及黑体防伪粗体（`bold=False` + 纯黑 `RGBColor(0,0,0)`）。
 4. **真拦截级机械门控（非零退出码硬把关）**
-   - `scripts/papercheck.py`：硬性拦截摘要字数越界（期刊 300～400 / 学位 `--thesis` 300～500）、摘要零自我指称禁语（「本文/笔者/本研究」等）、关键词数量（3～5 个）与摘要溯源、结论分点罗列、结论与摘要/正文连续雷同、观点宣告式第一人称超限、纯客套语及脚注断号。
-   - `scripts/citecheck.py`：支持 `--style` 期刊体例文件覆盖，按「作者＋篇名/书名」精确归一化统计重复引用次数（消除同作者不同专著串库），精准识别紧邻引号的直引与概括引用「参见」、中圆点外籍学者国籍括号（如 `[德] 卡尔·拉伦茨`）、页码半角短横线与集刊出版信息，违规即返回非零退出码。
-   - `scripts/docxcheck.py`：同时核验 `footnotes.xml` 四要件与 ID 集合一致性、**正文违规加粗统计**、**标题非黑色（主题蓝）报警**及 Markdown 字面符号泄露。
-5. **24 项正反向全覆盖离线自检**
-   - `tests/skilltest.py` 包含 8 项安装与体积规范检查、2 项双运行时自动探测、10 项正向端到端冒烟与 **4 项逆向违规拦截测试**，离线零外部依赖一键验明健康度。
+   - `scripts/papercheck.py`：P9.5 门控命令显式传入 `--min-chars 2000`（长篇按目标字数上调），硬性拦截正文字数过短、摘要字数越界（期刊 300～400 / 学位 `--thesis` 300～500）、摘要零自我指称禁语（「本文/笔者/本研究」等）、关键词数量（3～5 个）与摘要溯源、结论分点罗列、结论与摘要/正文连续雷同、观点宣告式第一人称超限、纯客套语及脚注断号。
+   - `scripts/citecheck.py`：**A–H 项硬拦截**（支持 `--style` 期刊体例覆盖，按「作者＋篇名/书名」归一化防同作者同刊不同篇误合并，精准识别直引与「参见」、中圆点外籍学者国籍、短横线页码与集刊信息）；**第 I 项（完全重复脚注）明确为人工确认项，不计入硬拦截退出码**。
+   - `scripts/docxcheck.py`：同时核验 `footnotes.xml` 四要件与 ID 集合一致性（**不允许 0 条目对 0 引用假通过**）、**正文违规加粗统计**、**标题非黑色（主题蓝）报警**及 Markdown 字面符号泄露。
+5. **30 项正反向全覆盖离线自检**
+   - `tests/skilltest.py` 包含 9 项安装完整性与正反双斜杠零硬编码盘符检查、2 项运行时探测、10 项正向端到端冒烟与 **9 项逆向/回归/安全测试**（含漏摘要、同作者同刊不同篇、脚注 ID 失配、0 脚注防假通过、下载器官方域名白名单）。
 
 ---
 
@@ -29,7 +29,11 @@
 
 ```text
 skills/law-lit-workflow/
-├── SKILL.md                             # 主控编排流程（P0–P9.5 + 5 道硬门控）
+├── SKILL.md                             # 主控编排流程（P0–P9.5 + 5 道硬门控 + 六类法源规范）
+├── assets/                              # 可直接复制的标准化文档模板
+│   ├── reading-card-template.md         # P4 精读卡 0–8 九节标准模板
+│   ├── evidence-map-template.md         # P6 六类法律来源与三态证据映射表模板
+│   └── handover-template.md             # 跨会话断点续作 HANDOVER 标准模板
 ├── locales/                             # 中英文展示元数据
 │   ├── zh-CN.json
 │   └── en-US.json
@@ -80,12 +84,28 @@ skills/law-lit-workflow/
 
 ## 安装与环境准备
 
-### 1. Python 依赖
+### 1. 运行环境与依赖清单
+
+- **Python 版本要求**：**`Python >= 3.10`**（内置脚本全面使用 PEP 604 `X | None` 类型注解语法）。
+
+| 组件 / 包名 | 最低版本 | 必选 / 可选 | 用途说明 |
+|---|---|---|---|
+| `Python` | `>= 3.10` | **必选** | 运行全部 11 个核心脚本与自检套件 |
+| `pypdf` | `>= 4.0` | **必选** | P3.5 `pdfpages.py` 印刷页码锚点切分与倒序页码自动校正 |
+| `python-docx` | `>= 1.1` | **必选** | P9 `md2docx.py` Word 生成与 P9.5 `docxcheck.py` 版式核验 |
+| `lxml` | `>= 4.9` | **必选** | `python-docx` 底层 OOXML 节点与三线表操作 |
+| `markitdown[pdf]` | `>= 0.1.0` | **必选** | P3 `mdconvert.py` 文档转 Markdown（**必须带 `[pdf]` extras**，转换 PDF 依赖 `pdfminer`） |
+| `pypdfium2` | `>= 4.0` | 可选（推荐） | P9.5 将导出的 PDF 逐页渲染为 PNG 供多模态看图验收 |
+| `playwright` | `>= 1.40` | 可选 | P2 随附 `scripts/cnki_downloader/` 批量下载知网 PDF（另需 `playwright install chromium`） |
+| `cnki-mcp`（MCP 服务器） | — | 可选 | P1 知网核心期刊机构权限检索；未装时可手工检索后走 `journal_filter.py` |
+| `cnki-dl`（MCP 服务器） | — | 可选 | P2 对话内单篇补漏下载（可用随附 `scripts/cnki_downloader/server.py` 启动） |
 
 ```bash
-python -m pip install pypdf python-docx lxml markitdown
-# 如需使用随附 cnki_downloader 下载器或 PDF 渲染出图，按需安装：
-python -m pip install playwright pypdfium2
+# 安装必选核心依赖（注意 markitdown[pdf] 须带引号与 [pdf] extras）
+python -m pip install "pypdf>=4.0" "python-docx>=1.1" "lxml>=4.9" "markitdown[pdf]>=0.1.0"
+
+# 按需安装可选依赖（PDF 渲染看图 / 随附知网批量下载器）
+python -m pip install "pypdfium2>=4.0" "playwright>=1.40"
 python -m playwright install chromium
 ```
 
@@ -105,11 +125,18 @@ cp -r skills/law-lit-workflow ~/.config/mimocode/skills/
 python ~/.agents/skills/law-lit-workflow/tests/skilltest.py
 ```
 
-预期输出：`结果：通过 24 / 失败 0 / 跳过 0（共 24）`。
+预期输出：`结果：通过 30 / 失败 0 / 跳过 0（共 30）`。
 
 ---
 
 ## 更新记录
+
+### 2026-12-11 法源专业规范、脚本回归与模板补齐（v2.2）
+
+- **法律来源六分类规范重构**：彻底修正 `SKILL.md` 原将“两高指导性案例”归入司法解释的法律专业错误，拆分为六类独立来源——**法律及行政法规、司法解释、指导性案例（注明“裁判理由参照”）、人民法院案例库入库参考案例、其他裁判文书、学术文献**，逐类标明效力与适用规则，并同步更新 P1、P6、P9.5 对应步骤与字段。
+- **法条适用时点与案例来源库核查规则**：将法条核对改为**按争议/行为发生时点适用的法律版本核对**并注意修订前后过渡条款；日常核对用元典/北大法宝须记录效力状态与版本日期，对直接决定结论的关键条文提醒人工到**国家法律法规数据库（`flk.npc.gov.cn`）**对照原文；指导性案例与入库参考案例案号以北大法宝/元典收录为准并注明来源数据库。
+- **自检脚本与门控口径补齐**：P9.5 `papercheck.py` 门控命令显式加入 `--min-chars 2000`；`docxcheck.py` 禁止 0 条目对 0 引用的假通过；`citecheck.py`、P9.5 表与 README 统一明确 A–H 项硬拦截、第 I 项（完全重复脚注）为人工确认项；`skilltest.py` 盘符检查升级为同时匹配正反斜杠 `[A-Za-z]:[/\\]`，并补齐漏摘要、同作者同刊不同篇防误合并、脚注 ID 不对应、0 脚注防假通过与下载器域名白名单测试（共 30 项全绿）。
+- **依赖清单、下载器安全与可复制模板**：明确 `Python >= 3.10`、`markitdown[pdf] >= 0.1.0` 及各必选/可选依赖（含 `cnki-mcp`、`cnki-dl`）最低版本；`cnki_downloader/download.py` 增加知网官方域名白名单校验（`kns.cnki.net` 及 `*.cnki.net`）；新增 `assets/` 目录沉淀 P4 精读卡、P6 证据映射表与 HANDOVER 三份可复制模板。
 
 ### 2026-12-11 架构与质量全面升级（v2.0）
 

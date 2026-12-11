@@ -16,8 +16,8 @@
   E 连续页码应用短横线「-」而非一字线/破折号「—」
   F 阿拉伯数字与汉字之间不应有多余空格
   G 外籍作者姓名前应加方括号/六角括号注明国籍（如 [德] 卡尔·拉伦茨）
-  H 集刊（连续出版物）应标主编与出版社及年份
-  I 完全重复的脚注
+  H 集刊（连续出版物）应标主编与出版社及年份（硬拦截）
+  I 完全重复的脚注【人工确认项，不计入硬拦截退出码；相邻重复时高亮提示核对】
 """
 from __future__ import annotations
 
@@ -290,7 +290,7 @@ def main() -> int:
         hard_failures.append(f"H 集刊缺少出版社或年份：{missing_serial_pub}")
 
     print("\n" + "=" * 66)
-    print("I. 完全重复的脚注（内容一字不差）")
+    print("I. 完全重复的脚注【人工确认项，不计入硬拦截退出码】")
     seen: dict[str, list[int]] = defaultdict(list)
     for c in sorted(defs):
         seen[defs[c]].append(c)
@@ -299,11 +299,12 @@ def main() -> int:
         print(f"   {cs} -> {t[:70]}")
     if not exact_dups:
         print("   无")
-    if exact_dups and not allow_abbrev:
-        # 若两处相邻完全相同且禁止略写，提示人工确认是否页码/引文真完全一致
+    if exact_dups:
         adj = [cs for cs in exact_dups.values() if any(cs[i + 1] - cs[i] == 1 for i in range(len(cs) - 1))]
         if adj:
-            print(f"   提示：存在相邻完全重复脚注 {adj}，请人工确认引文页码是否确实相同。")
+            print(f"   [人工确认] 存在相邻完全重复脚注 {adj}，请人工核对引文页码是否确实相同或应合并。")
+        else:
+            print("   [人工确认] 存在跨段完全重复脚注，禁用略写体例下可合法存在，请人工确认页码无误。")
 
     if hard_failures:
         print("\n发现引注体例问题：")
