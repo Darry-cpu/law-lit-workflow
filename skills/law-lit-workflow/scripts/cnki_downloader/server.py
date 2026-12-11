@@ -1,13 +1,8 @@
 # -*- coding: utf-8 -*-
 """cnki-dl MCP 服务器：在对话里直接下载知网论文 PDF。
 
-配合 cnki-mcp（检索）使用：先检索拿到文章 URL，再调用本服务器的
-download_papers 工具下载。复用 cnki-mcp 的浏览器登录状态。
-
-为什么用子进程而不是直接调用 download.main()：本服务器运行在 asyncio 事件
-循环中，而 download.py 使用 playwright 的同步 API，在同一循环里直接调用会抛
-"It looks like you are using Playwright Sync API inside the asyncio loop"。
-放到子进程里执行，两者互不干扰。
+配合 cnki-mcp（检索）使用：先检索拿到文章 URL、调用 logout 释放浏览器档案后，
+再调用本服务器的 download_papers 工具下载。
 """
 from __future__ import annotations
 
@@ -36,8 +31,7 @@ def download_papers(urls: list[str], out_dir: str | None = None) -> str:
     Args:
         urls: 知网文章摘要页 URL 列表，形如
             https://kns.cnki.net/kcms2/article/abstract?v=...
-            （来自 cnki-mcp 检索结果的链接）
-        out_dir: 保存目录，省略时使用 D:\\知网文献
+        out_dir: 保存目录（强烈建议传入本次任务独立子文件夹）；省略时使用 ~/Downloads/知网文献
 
     Returns:
         每篇论文的下载结果说明（成功给保存路径，失败给原因）。
@@ -67,7 +61,7 @@ def download_papers(urls: list[str], out_dir: str | None = None) -> str:
             timeout=TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        return f"下载超时（超过 {TIMEOUT_SECONDS} 秒），请减少单批数量后重试。"
+        return f"下载超时（超过 {TIMEOUT_SECONDS} 秒），请减少单批数量或改走命令行 --file 模式。"
 
     report = ((proc.stdout or "") + (proc.stderr or "")).strip()
     if proc.returncode == 0:

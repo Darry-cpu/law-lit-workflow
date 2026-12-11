@@ -1,26 +1,30 @@
-"""把本项目的论文 Markdown 转成带**真脚注**（Word 页下注）的 .docx。
+# -*- coding: utf-8 -*-
+"""把法学论文 Markdown 转成带**真脚注**（Word 原生页下注）的 .docx。
 
 用法::
 
     python md2docx.py 输入.md 输出.docx
 
-为什么不能直接用 python-docx 了事：python-docx 至今不提供脚注 API。Word 的脚注
-不是普通文字，而是独立的 word/footnotes.xml 部件，需要同时改四样东西——
-部件本体、[Content_Types].xml 的 Override、document.xml.rels 的关系项，
-以及正文里的 w:footnoteReference 引用。缺任何一样，Word 打开时会报"内容有问题"
-或把脚注整段吞掉。本脚本把这四步一次做齐。
-
-排版按中文法学论文惯例：A4、正文宋体小四、1.5 倍行距、首行缩进 2 字符，
-标题黑体，脚注小五号。
+排版按中文法学论文惯例：
+- A4 纸，上下边距 2.54cm，左右边距 3.18cm
+- 文题黑体二号（18pt）居中；一级/二级/三级标题黑体（bold=False，避免黑体伪粗体发虚），纯黑色
+- 摘要与关键词顶格，标签黑体，内容宋体小四（12pt）
+- 正文宋体小四、1.5 倍行距、首行缩进 2 字符、两端对齐
+- 法条/判词块引用（`> `）仿宋小四、左右缩进 2 字符
+- Markdown 表格自动渲染为学术三线表
+- 脚注原生注入 `word/footnotes.xml` 四要件，宋体小五（9pt）页下注
 """
+from __future__ import annotations
 
 import argparse
 import pathlib
 import re
 import shutil
+import sys
 import zipfile
 
 from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -28,22 +32,72 @@ from docx.shared import Cm, Pt, RGBColor
 
 BODY_FONT = "宋体"
 HEAD_FONT = "黑体"
+QUOTE_FONT = "仿宋"
 BODY_SIZE = Pt(12)       # 小四
 FOOT_SIZE = Pt(9)        # 小五
 LINE_SPACING = 1.5
 
 MARK = re.compile(r"\[\^(\d+)\]")
-DEF = re.compile(r"^\[\^(\d+)\]:\s*(.+)$", re.M)
+DEF_HEAD = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
+FOOTNOTE_HEADING = re.compile(r"^#{1,3}\s*(?:脚注|注释)\s*$")
+LABEL_LINE = re.compile(r"^\*\*\s*(摘\s*要|关\s*键\s*词)\s*[：:]?\s*\*\*\s*[：:]?\s*(.*)$")
+TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$")
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+TOKEN = re.compile(r"(\*\*.+?\*\*|\[\^\d+\])")
 
 
-# ---------- 字体：同时设置 ascii/hAnsi/eastAsia 三个槽位 ----------
+def extract_body_and_defs(text: str) -> tuple[list[str], dict[int, str]]:
+    """剥离正文行与脚注定义（支持多行续行及 `## 脚注`/`## 注释`/无标题定义）。"""
+    lines = text.splitlines()
+    body_lines: list[str] = []
+    defs: dict[int, str] = {}
+    in_fn = False
+    cur_id: int | None = None
+    cur_buf: list[str] = []
 
-def set_font(run, name, size=None, bold=False):
+    def flush() -> None:
+        nonlocal cur_id, cur_buf
+        if cur_id is not None:
+            defs[cur_id] = " ".join(x.strip() for x in cur_buf if x.strip()).strip()
+            cur_id = None
+            cur_buf = []
+
+    for line in lines:
+        if FOOTNOTE_HEADING.match(line.strip()):
+            flush()
+            in_fn = True
+            continue
+        m = DEF_HEAD.match(line)
+        if m:
+            flush()
+            cur_id = int(m.group(1))
+            cur_buf = [m.group(2)]
+            continue
+        if cur_id is not None:
+            if line.startswith(("  ", "\t")):
+                cur_buf.append(line)
+                continue
+            if not line.strip():
+                flush()
+                if not in_fn:
+                    body_lines.append(line)
+                continue
+            flush()
+        if not in_fn:
+            body_lines.append(line)
+
+    flush()
+    return body_lines, defs
+
+
+def set_font(run, name: str, size=None, bold: bool = False, color: RGBColor | None = None) -> None:
     run.font.name = name
-    run.font.size = size
+    if size is not None:
+        run.font.size = size
     run.font.bold = bold
+    if color is not None:
+        run.font.color.rgb = color
     rPr = run._element.get_or_add_rPr()
     rFonts = rPr.find(qn("w:rFonts"))
     if rFonts is None:
@@ -53,7 +107,7 @@ def set_font(run, name, size=None, bold=False):
         rFonts.set(qn(slot), name)
 
 
-def style_font(style, name, size, bold=False):
+def style_font(style, name: str, size, bold: bool = False) -> None:
     style.font.name = name
     style.font.size = size
     style.font.bold = bold
@@ -66,8 +120,7 @@ def style_font(style, name, size, bold=False):
         rFonts.set(qn(slot), name)
 
 
-def add_footnote_ref(paragraph, fid):
-    """在段落末尾插入脚注引用标记（正文中的上标数字）。"""
+def add_footnote_ref(paragraph, fid: int) -> None:
     run = paragraph.add_run()
     rPr = run._element.get_or_add_rPr()
     rStyle = OxmlElement("w:rStyle")
@@ -78,8 +131,7 @@ def add_footnote_ref(paragraph, fid):
     run._element.append(ref)
 
 
-def first_line_indent_chars(paragraph, chars=2):
-    """用 Word 的"字符"单位设置首行缩进，避免字号变化后缩进失真。"""
+def first_line_indent_chars(paragraph, chars: int = 2) -> None:
     pPr = paragraph._p.get_or_add_pPr()
     ind = pPr.find(qn("w:ind"))
     if ind is None:
@@ -89,31 +141,79 @@ def first_line_indent_chars(paragraph, chars=2):
     ind.set(qn("w:firstLine"), str(240 * chars))
 
 
-TOKEN = re.compile(r"(\*\*.+?\*\*|\[\^\d+\])")
-
-
-def add_text_with_marks(paragraph, text):
-    """写入正文：解析行内 **加粗** 与 [^n] 脚注标记。
-
-    早期版本只处理脚注，结果正文里的 ** 被原样打了出来——这类缺陷只有渲染成
-    图片才看得见，纯文本检查发现不了。
-    """
+def add_text_with_marks(paragraph, text: str, font_name: str = BODY_FONT, font_size=BODY_SIZE) -> None:
     for tok in TOKEN.split(text):
         if not tok:
             continue
         if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
-            set_font(paragraph.add_run(tok[2:-2]), BODY_FONT, BODY_SIZE, bold=True)
+            set_font(paragraph.add_run(tok[2:-2]), font_name, font_size, bold=True)
         elif MARK.fullmatch(tok):
             add_footnote_ref(paragraph, int(MARK.fullmatch(tok).group(1)))
         else:
-            set_font(paragraph.add_run(tok), BODY_FONT, BODY_SIZE)
+            set_font(paragraph.add_run(tok), font_name, font_size, bold=False)
 
 
-# ---------- 脚注部件 ----------
+def set_three_line_table_borders(table) -> None:
+    """设置学术三线表边框：顶底粗线（12 = 1.5pt）、表头下细线（6 = 0.75pt），无竖线。"""
+    tblPr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge, val, sz in (
+        ("top", "single", "12"),
+        ("bottom", "single", "12"),
+        ("left", "none", "0"),
+        ("right", "none", "0"),
+        ("insideH", "none", "0"),
+        ("insideV", "none", "0"),
+    ):
+        el = OxmlElement(f"w:{edge}")
+        el.set(qn("w:val"), val)
+        el.set(qn("w:sz"), sz)
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), "000000")
+        borders.append(el)
+    tblPr.append(borders)
 
-def footnote_paragraph_xml(fid, text):
-    """生成一条脚注：脚注编号标记 + 正文。内联加粗标记 **x** 被还原为加粗 run。"""
-    runs = []
+    if len(table.rows) >= 1:
+        for cell in table.rows[0].cells:
+            tcPr = cell._tc.get_or_add_tcPr()
+            tcBorders = OxmlElement("w:tcBorders")
+            bot = OxmlElement("w:bottom")
+            bot.set(qn("w:val"), "single")
+            bot.set(qn("w:sz"), "6")
+            bot.set(qn("w:space"), "0")
+            bot.set(qn("w:color"), "000000")
+            tcBorders.append(bot)
+            tcPr.append(tcBorders)
+
+
+def render_markdown_table(doc: Document, table_lines: list[str]) -> None:
+    rows_data: list[list[str]] = []
+    for ln in table_lines:
+        if TABLE_SEP.match(ln.strip()):
+            continue
+        stripped = ln.strip().strip("|")
+        cells = [c.strip() for c in stripped.split("|")]
+        rows_data.append(cells)
+    if not rows_data:
+        return
+    n_cols = max(len(r) for r in rows_data)
+    tbl = doc.add_table(rows=len(rows_data), cols=n_cols)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for r_idx, row in enumerate(rows_data):
+        for c_idx in range(n_cols):
+            val = row[c_idx] if c_idx < len(row) else ""
+            cell = tbl.cell(r_idx, c_idx)
+            p = cell.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.space_after = Pt(2)
+            font_to_use = HEAD_FONT if r_idx == 0 else BODY_FONT
+            add_text_with_marks(p, val, font_name=font_to_use, font_size=Pt(10.5))
+    set_three_line_table_borders(tbl)
+
+
+def footnote_paragraph_xml(fid: int, text: str) -> str:
+    runs: list[tuple[str, bool]] = []
     pos = 0
     for m in re.finditer(r"\*\*(.+?)\*\*", text):
         if m.start() > pos:
@@ -128,7 +228,11 @@ def footnote_paragraph_xml(fid, text):
     body = []
     for seg, bold in runs:
         seg = seg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        rpr = f'<w:rPr><w:rFonts w:ascii="{BODY_FONT}" w:hAnsi="{BODY_FONT}" w:eastAsia="{BODY_FONT}" w:cs="{BODY_FONT}"/><w:sz w:val="{FOOT_SIZE.pt * 2:.0f}"/><w:szCs w:val="{FOOT_SIZE.pt * 2:.0f}"/>'
+        rpr = (
+            f'<w:rPr><w:rFonts w:ascii="{BODY_FONT}" w:hAnsi="{BODY_FONT}" '
+            f'w:eastAsia="{BODY_FONT}" w:cs="{BODY_FONT}"/>'
+            f'<w:sz w:val="{FOOT_SIZE.pt * 2:.0f}"/><w:szCs w:val="{FOOT_SIZE.pt * 2:.0f}"/>'
+        )
         if bold:
             rpr += "<w:b/>"
         rpr += "</w:rPr>"
@@ -145,7 +249,7 @@ def footnote_paragraph_xml(fid, text):
     )
 
 
-def build_footnotes_xml(defs):
+def build_footnotes_xml(defs: dict[int, str]) -> str:
     sep = (
         '<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr>'
         '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
@@ -172,17 +276,15 @@ FOOTNOTE_STYLES = (
 )
 
 
-def inject_parts(docx_path, defs):
-    """把脚注部件、内容类型、关系项、样式注入已保存的 .docx。"""
+def inject_parts(docx_path: pathlib.Path, defs: dict[int, str]) -> None:
     tmp = docx_path.with_suffix(".tmp.docx")
     with zipfile.ZipFile(docx_path) as zin:
         names = zin.namelist()
         data = {n: zin.read(n) for n in names}
 
-    def dec(b):
+    def dec(b: bytes) -> str:
         return b.decode("utf-8")
 
-    # 1) 内容类型
     ct = dec(data["[Content_Types].xml"])
     if "footnotes+xml" not in ct:
         ct = ct.replace(
@@ -192,7 +294,6 @@ def inject_parts(docx_path, defs):
         )
     data["[Content_Types].xml"] = ct.encode("utf-8")
 
-    # 2) 关系项
     rels = dec(data["word/_rels/document.xml.rels"])
     if "footnotes.xml" not in rels:
         used = re.findall(r'Id="rId(\d+)"', rels)
@@ -204,107 +305,135 @@ def inject_parts(docx_path, defs):
         )
     data["word/_rels/document.xml.rels"] = rels.encode("utf-8")
 
-    # 3) 样式
     styles = dec(data["word/styles.xml"])
     if "FootnoteReference" not in styles:
         styles = styles.replace("</w:styles>", FOOTNOTE_STYLES + "</w:styles>")
     data["word/styles.xml"] = styles.encode("utf-8")
 
-    # 4) 脚注部件本体
-    data["word/footnotes.xml"] = build_footnotes_xml(defs).encode("utf-8")
-
+    footnotes_bytes = build_footnotes_xml(defs).encode("utf-8")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
         for n in names:
+            if n == "word/footnotes.xml":
+                continue
             zout.writestr(n, data[n])
-        zout.writestr("word/footnotes.xml", data["word/footnotes.xml"])
+        zout.writestr("word/footnotes.xml", footnotes_bytes)
     shutil.move(str(tmp), str(docx_path))
 
 
-# ---------- 主流程 ----------
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("src")
-    ap.add_argument("dst")
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Markdown → 带真页下注的法学论文 .docx")
+    ap.add_argument("src", help="输入 Markdown 路径")
+    ap.add_argument("dst", help="输出 .docx 路径")
+    ap.add_argument("--bold-headings", action="store_true", help="对黑体标题额外叠加 w:b 加粗属性（默认关闭以避免伪粗体）")
     a = ap.parse_args()
 
     text = pathlib.Path(a.src).read_text(encoding="utf-8")
-    if "\n## 脚注" in text:
-        body, defs_raw = text.split("\n## 脚注", 1)
-    else:
-        body, defs_raw = text, ""
-    defs = {int(k): v.strip() for k, v in DEF.findall(defs_raw)}
+    body_lines, defs = extract_body_and_defs(text)
+    body = "\n".join(body_lines)
+
+    ref_nums = [int(n) for n in MARK.findall(body)]
+    missing_defs = sorted({n for n in ref_nums if n not in defs})
+    dup_refs = sorted({n for n in ref_nums if ref_nums.count(n) > 1})
+    if missing_defs:
+        print(f"错误：正文引用了未定义的脚注编号 {missing_defs}，拒绝生成损坏的 .docx", file=sys.stderr)
+        return 1
+    if dup_refs:
+        print(f"错误：正文重复使用了同一脚注编号 {dup_refs}（OOXML 要求每处引用唯一 ID），请先跑 papercheck 修正", file=sys.stderr)
+        return 1
 
     doc = Document()
-
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
     sec.top_margin = sec.bottom_margin = Cm(2.54)
     sec.left_margin = sec.right_margin = Cm(3.18)
 
     normal = doc.styles["Normal"]
-    style_font(normal, BODY_FONT, BODY_SIZE)
+    style_font(normal, BODY_FONT, BODY_SIZE, bold=False)
     normal.paragraph_format.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
     normal.paragraph_format.line_spacing = LINE_SPACING
     normal.paragraph_format.space_after = Pt(0)
 
-    for name in ("Heading 1", "Heading 2", "Heading 3"):
+    black = RGBColor(0, 0, 0)
+    for name, pt in (("Heading 1", 14), ("Heading 2", 12), ("Heading 3", 12)):
         try:
             st = doc.styles[name]
-            style_font(st, HEAD_FONT, Pt(14 if name == "Heading 1" else 12), bold=True)
-            # python-docx 默认 Heading 样式带主题蓝，中文论文标题须为黑色
-            st.font.color.rgb = RGBColor(0, 0, 0)
+            style_font(st, HEAD_FONT, Pt(pt), bold=a.bold_headings)
+            st.font.color.rgb = black
         except KeyError:
             pass
 
-    used = set()
-    for raw in body.splitlines():
-        line = raw.strip()
+    idx = 0
+    while idx < len(body_lines):
+        line = body_lines[idx].strip()
         if not line or line == "---":
+            idx += 1
             continue
 
-        if line.startswith("# "):                      # 文题
+        # Markdown 表格块（连续以 | 开头的行）
+        if line.startswith("|") and idx + 1 < len(body_lines) and body_lines[idx + 1].strip().startswith("|"):
+            tbl_buf: list[str] = []
+            while idx < len(body_lines) and body_lines[idx].strip().startswith("|"):
+                tbl_buf.append(body_lines[idx])
+                idx += 1
+            render_markdown_table(doc, tbl_buf)
+            continue
+
+        if line.startswith("# "):
             p = doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.space_after = Pt(18)
-            set_font(p.add_run(line[2:]), HEAD_FONT, Pt(18), bold=True)
-
-        elif line.startswith("### "):                  # 节标题
+            set_font(p.add_run(line[2:].strip()), HEAD_FONT, Pt(18), bold=a.bold_headings, color=black)
+        elif line.startswith("#### "):
+            p = doc.add_paragraph(style="Heading 3")
+            p.paragraph_format.space_before = Pt(8)
+            p.paragraph_format.space_after = Pt(4)
+            set_font(p.add_run(line[5:].strip()), HEAD_FONT, Pt(12), bold=a.bold_headings, color=black)
+        elif line.startswith("### "):
             p = doc.add_paragraph(style="Heading 2")
             p.paragraph_format.space_before = Pt(10)
             p.paragraph_format.space_after = Pt(6)
-            set_font(p.add_run(line[4:]), HEAD_FONT, Pt(12), bold=True)
-
-        elif line.startswith("## "):                   # 章标题
+            set_font(p.add_run(line[4:].strip()), HEAD_FONT, Pt(12), bold=a.bold_headings, color=black)
+        elif line.startswith("## "):
             p = doc.add_paragraph(style="Heading 1")
             p.paragraph_format.space_before = Pt(14)
             p.paragraph_format.space_after = Pt(8)
-            set_font(p.add_run(line[3:]), HEAD_FONT, Pt(14), bold=True)
-
-        else:                                          # 正文段落
+            set_font(p.add_run(line[3:].strip()), HEAD_FONT, Pt(14), bold=a.bold_headings, color=black)
+        elif line.startswith(">"):
+            quote_text = re.sub(r"^>\s*", "", line)
             p = doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            if line.startswith("**摘要**") or line.startswith("**关键词**"):
-                # 摘要与关键词不缩进，标签加粗
-                label, _, rest = line.partition("**：")
-                set_font(p.add_run(label.replace("**", "") + "："), HEAD_FONT, BODY_SIZE, bold=True)
-                add_text_with_marks(p, rest)
+            p.paragraph_format.left_indent = Cm(0.85)
+            p.paragraph_format.right_indent = Cm(0.85)
+            add_text_with_marks(p, quote_text, font_name=QUOTE_FONT, font_size=BODY_SIZE)
+        else:
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            m_lbl = LABEL_LINE.match(line)
+            if m_lbl:
+                kind = re.sub(r"\s+", "", m_lbl.group(1))
+                rest = m_lbl.group(2)
+                set_font(p.add_run(f"{kind}："), HEAD_FONT, BODY_SIZE, bold=False, color=black)
+                add_text_with_marks(p, rest, font_name=BODY_FONT, font_size=BODY_SIZE)
             else:
                 first_line_indent_chars(p, 2)
-                add_text_with_marks(p, line)
+                add_text_with_marks(p, line, font_name=BODY_FONT, font_size=BODY_SIZE)
 
-    for n in MARK.findall(body):
-        used.add(int(n))
+        idx += 1
 
-    doc.save(a.dst)
-    inject_parts(pathlib.Path(a.dst), defs)
+    dst_path = pathlib.Path(a.dst)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(dst_path))
+    if defs:
+        inject_parts(dst_path, defs)
 
-    missing = sorted(set(defs) - used)
-    print(f"正文段落已写入 {a.dst}")
+    used = set(ref_nums)
+    orphan = sorted(set(defs) - used)
+    print(f"正文段落已写入 {dst_path}")
     print(f"脚注定义 {len(defs)} 条，正文实际引用 {len(used)} 条")
-    if missing:
-        print(f"警告：以下脚注有定义但正文未引用：{missing}")
+    if orphan:
+        print(f"警告：以下脚注有定义但正文未引用：{orphan}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
