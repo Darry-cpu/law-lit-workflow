@@ -47,12 +47,48 @@ def _browser_dir_candidates() -> list[Path]:
     return cands
 
 
+def _expected_chromium_revision() -> str | None:
+    """从当前已安装的 playwright 包内读取 browsers.json，获取其精确期望的 chromium 版本号（如 1248）。"""
+    try:
+        import json
+        import playwright
+
+        pw_root = Path(playwright.__file__).resolve().parent
+        bjson = pw_root / "driver" / "package" / "browsers.json"
+        if bjson.is_file():
+            data = json.loads(bjson.read_text(encoding="utf-8"))
+            for item in data.get("browsers", []):
+                if item.get("name") == "chromium" and item.get("revision"):
+                    return str(item["revision"])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def ensure_browser_path() -> Path | None:
-    """回填 PLAYWRIGHT_BROWSERS_PATH（优先环境变量与默认 %LOCALAPPDATA%，其次扫描非默认盘位）。"""
+    """回填 PLAYWRIGHT_BROWSERS_PATH：优先精确匹配当前 playwright 期望的 chromium-<rev> 目录。"""
+    expected_rev = _expected_chromium_revision()
+    expected_dir_name = f"chromium-{expected_rev}" if expected_rev else None
+
     env_val = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if env_val and Path(env_val).exists():
-        return Path(env_val)
-    for base in _browser_dir_candidates():
+        env_p = Path(env_val)
+        if not expected_dir_name or (env_p / expected_dir_name).is_dir():
+            return env_p
+
+    cands = _browser_dir_candidates()
+    # 第一轮：精确匹配当前 Playwright 要求的 chromium-<revision>
+    if expected_dir_name:
+        for base in cands:
+            try:
+                if (base / expected_dir_name).is_dir():
+                    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(base)
+                    return base
+            except OSError:
+                continue
+
+    # 第二轮兜底：匹配任意 chromium-*
+    for base in cands:
         try:
             if base.is_dir() and any(base.glob("chromium-*")):
                 os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(base)

@@ -186,7 +186,11 @@ def main() -> int:
         ]
         for idx, it in enumerate(kept, 1):
             title = str(it.get("title") or "").replace("|", "｜")
-            author = str(it.get("author") or it.get("authors") or "").replace("|", "｜")
+            raw_auth = it.get("author") or it.get("authors") or ""
+            if isinstance(raw_auth, list):
+                author = "、".join(str(x).strip() for x in raw_auth if str(x).strip()).replace("|", "｜")
+            else:
+                author = str(raw_auth).replace("|", "｜")
             journal = str(it.get("canonical_journal") or it.get("journal") or "")
             year = str(it.get("year") or it.get("date") or "")[:4]
             sys_str = " / ".join(it.get("systems") or ["非白名单法学刊"])

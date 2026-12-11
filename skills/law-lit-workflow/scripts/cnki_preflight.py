@@ -195,6 +195,8 @@ def check_cnki_mcp_patch() -> str:
             )
             if "ensure_login" in uncommented:
                 return f"未打补丁（{tr} 的 login 仍调用 ensure_login 无头预检，残留浏览器时易抢锁超时）"
+            if "state.profile" in uncommented:
+                return f"补丁有变量笔误（{tr} 的 login 仍返回未定义的 state.profile，应改为 resolved_profile）"
             return f"已打补丁（{tr.parent.name}/tool_registry.py 已移除 login 无头预检）"
     return "未定位到 cnki_mcp 源码路径（跳过补丁核查）"
 
