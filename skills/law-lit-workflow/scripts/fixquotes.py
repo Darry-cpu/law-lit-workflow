@@ -1,54 +1,82 @@
-"""把 Markdown 正文中的半角双引号成对替换为中文全角引号（“ ”）。
+# -*- coding: utf-8 -*-
+"""把 Markdown 正文中的半角双引号成对替换为中文全角引号（“ ”），自动跳过代码块、行内代码与 HTML 注释/标签。
 
 用法::
 
     python fixquotes.py 文件.md [--check]
-
-中文法学论文用全角引号，半角 " 在排版上不合规范。替换按行内出现顺序配对：
-第 1、3、5…个为左引号，第 2、4、6…个为右引号。若某行引号数为奇数，
-说明有落单，替换会把该行后半段全带错，故本脚本先报告再跳过该行，
-交由人工确认。
 """
+from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import sys
 
+FENCE = re.compile(r"^\s*(?:```|~~~)")
+PROTECTED_SPAN = re.compile(r"(`[^`]+`|<!--.*?-->|<[^>]+>|\[[^\]]*\]\([^)]+\))")
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("md")
-    ap.add_argument("--check", action="store_true", help="只报告不修改")
+
+def replace_line_quotes(line: str) -> tuple[str, int, bool]:
+    """对单行非保护区段内的半角双引号成对替换。返回 (新行, 替换个数, 是否为奇数异常)。"""
+    segments = PROTECTED_SPAN.split(line)
+    quote_count = sum(seg.count('"') for idx, seg in enumerate(segments) if idx % 2 == 0)
+    if quote_count == 0:
+        return line, 0, False
+    if quote_count % 2 != 0:
+        return line, 0, True
+
+    open_next = True
+    replaced = 0
+    out: list[str] = []
+    for idx, seg in enumerate(segments):
+        if idx % 2 == 1:
+            out.append(seg)
+            continue
+        buf: list[str] = []
+        for ch in seg:
+            if ch == '"':
+                buf.append("\u201c" if open_next else "\u201d")
+                open_next = not open_next
+                replaced += 1
+            else:
+                buf.append(ch)
+        out.append("".join(buf))
+    return "".join(out), replaced, False
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="半角双引号成对转中文弯引号")
+    ap.add_argument("md", help="Markdown 文件路径")
+    ap.add_argument("--check", action="store_true", help="只检查不修改（有未配对或残留半角引号返回 1，无残留返回 0）")
     a = ap.parse_args()
 
     path = pathlib.Path(a.md)
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
 
-    out = []
+    out: list[str] = []
     fixed_lines = 0
-    odd_lines = []
+    odd_lines: list[tuple[int, str]] = []
     total = 0
+    in_fence = False
 
     for i, line in enumerate(lines, 1):
-        n = line.count('"')
-        if n == 0:
+        if FENCE.match(line):
+            in_fence = not in_fence
             out.append(line)
             continue
-        if n % 2 != 0:
+        if in_fence:
+            out.append(line)
+            continue
+        new_line, n_rep, is_odd = replace_line_quotes(line)
+        if is_odd:
             odd_lines.append((i, line.strip()[:70]))
             out.append(line)
-            continue
-        buf = []
-        open_next = True
-        for ch in line:
-            if ch == '"':
-                buf.append("\u201c" if open_next else "\u201d")
-                open_next = not open_next
-                total += 1
-            else:
-                buf.append(ch)
-        out.append("".join(buf))
-        fixed_lines += 1
+        elif n_rep > 0:
+            out.append(new_line)
+            total += n_rep
+            fixed_lines += 1
+        else:
+            out.append(line)
 
     print(f"替换引号 {total} 个，涉及 {fixed_lines} 行")
     if odd_lines:
