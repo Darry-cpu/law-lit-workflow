@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 from playwright.sync_api import TimeoutError as PwTimeout
 from playwright.sync_api import sync_playwright
@@ -33,7 +34,24 @@ PROFILE_FILES = [
     "Last Version",
 ]
 ABSTRACT_RE = re.compile(r"kcms2/article/abstract\?v=")
+CNKI_ALLOWED_DOMAINS = ("kns.cnki.net", "cnki.net")
 PDF_SELECTORS = ["text=PDF下载", "text=PDF 下载", "a:has-text('PDF下载')"]
+
+
+def is_valid_cnki_url(url: str) -> bool:
+    """校验链接必须属于知网官方域名（kns.cnki.net 及 *.cnki.net 官方子域名）且为摘要页路径。"""
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    domain_ok = (host in CNKI_ALLOWED_DOMAINS) or host.endswith(".cnki.net")
+    if not domain_ok:
+        return False
+    path_and_query = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+    return bool(ABSTRACT_RE.search(path_and_query))
 
 
 def _browser_dir_candidates() -> list[Path]:
@@ -242,12 +260,12 @@ def main(argv: list[str] | None = None) -> int:
         ]
     if not urls:
         parser.error("请至少提供一个文章 URL")
-    bad = [u for u in urls if not ABSTRACT_RE.search(u)]
+    bad = [u for u in urls if not is_valid_cnki_url(u)]
     if bad:
-        print("以下不是知网摘要页 URL，已跳过：", file=sys.stderr)
+        print("以下链接非知网官方域名（kns.cnki.net / *.cnki.net）或非摘要页路径，已拒绝跳过：", file=sys.stderr)
         for u in bad:
             print(f"  {u}", file=sys.stderr)
-        urls = [u for u in urls if ABSTRACT_RE.search(u)]
+        urls = [u for u in urls if is_valid_cnki_url(u)]
     if not urls:
         print("没有可用的 URL", file=sys.stderr)
         return 2

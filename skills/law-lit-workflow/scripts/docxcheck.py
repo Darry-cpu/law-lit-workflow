@@ -67,7 +67,13 @@ def main() -> int:
             if len(refs) != len(set(refs)):
                 print(f"✗ 正文存在重复的 footnoteReference ID：{refs}")
                 ok = False
-            if set(notes) != set(refs):
+            if len(notes) == 0 and len(refs) == 0:
+                if a.allow_no_footnotes:
+                    print("ℹ 本文档无脚注（脚注条目 0 条，正文引用 0 处），已通过 --allow-no-footnotes 显式放行。")
+                else:
+                    print("✗ 本文档无脚注（脚注条目 0 条，正文引用 0 处）——不允许 0 对 0 假通过，法学论文页下注门控不通过（若确属无脚注纯文本稿请显式传 --allow-no-footnotes）")
+                    ok = False
+            elif set(notes) != set(refs):
                 print(f"✗ 脚注定义 ID 集合与正文引用 ID 集合不一致（定义={sorted(notes)} vs 引用={sorted(refs)}）")
                 ok = False
 
@@ -139,7 +145,10 @@ def main() -> int:
         ok = False
 
     if ok:
-        print("\n✓ 校验通过：Word 原生页下注四要件齐备，无正文违规加粗、无标蓝标题、无符号残留。")
+        if len(notes) == 0 and len(refs) == 0 and a.allow_no_footnotes:
+            print("\n✓ 版式校验通过（本文档无脚注，已由 --allow-no-footnotes 显式放行；无正文违规加粗、无标蓝标题、无符号残留）。")
+        else:
+            print("\n✓ 校验通过：Word 原生页下注四要件齐备，无正文违规加粗、无标蓝标题、无符号残留。")
         return 0
     return 1
 
