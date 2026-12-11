@@ -46,10 +46,13 @@
 ## 三、`cnki-dl` 与命令行批量下载器用法
 
 - **单篇或少量补漏（MCP 工具）**：调用 `cnki-dl` 服务器的 `download_papers(urls=[...], out_dir="<本次任务PDF子文件夹绝对路径>")`。注意宿主对单次 MCP 工具常设 30 秒上限，大批量下载易触发客户端超时。
-- **大批量下载（推荐走随附命令行脚本）**：先把 URL 每行一条写入临时 `urls.txt`（避免超长 `v=` 参数在 PowerShell 命令行中被截断），再运行：
+- **大批量下载（推荐走随附命令行脚本，不锁死 Playwright 内置浏览器）**：先把 URL 每行一条写入临时 `urls.txt`（避免超长 `v=` 参数在 PowerShell 命令行中被截断），再运行：
   ```powershell
-  python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<本次任务PDF子文件夹绝对路径>" --delay 4
+  # 默认 --browser auto 自动在 Playwright 内置与桌面 Edge / Chrome 间分级回退；
+  # 加 --open-in-desktop 后，若全部自动通道仍命中风控，自动调用本机日常桌面浏览器打开失败链接供人工完成下载
+  python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<本次任务PDF子文件夹绝对路径>" --delay 4 --open-in-desktop
   ```
+  - 若本机未装 Playwright 内置 Chromium 或内置浏览器频繁触发风控，可直接传 `--browser msedge`、`--browser chrome`、`--browser-exe "<桌面浏览器路径>"`，或直接传 `--browser system` 调用桌面现有浏览器直开摘要页（复用用户平时已登录的机构会话），下载后归入本次任务子目录即可。
 - **已知资料性边界**：
   - 知网文献详情页标题为「知网节」，随附 `download.py` 已针对性适配，仅在跳转「安全验证／验证码」（需用户在弹出窗口点选验证）或 `404 / Error` 时报错；
   - 极少数早期文献在知网仅提供 CAJ 格式、无「PDF下载」按钮，报「未触发下载」属源库无 PDF，改由用户手工补给或剔除；

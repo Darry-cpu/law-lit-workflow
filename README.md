@@ -125,11 +125,17 @@ cp -r skills/law-lit-workflow ~/.config/mimocode/skills/
 python ~/.agents/skills/law-lit-workflow/tests/skilltest.py
 ```
 
-预期输出：`结果：通过 30 / 失败 0 / 跳过 0（共 30）`。
+预期输出：`结果：通过 31 / 失败 0 / 跳过 0（共 31）`。
 
 ---
 
 ## 更新记录
+
+### 2026-12-11 知网下载器解绑内置浏览器与风控桌面回退（v2.3）
+
+- **不锁死 Playwright 内置 Chromium**：`scripts/cnki_downloader/download.py` 新增 `detect_desktop_browsers()` 与 `build_browser_plan()`，自动探测本机已安装的桌面浏览器（Microsoft Edge、Google Chrome、Firefox 及 `--browser-exe` 自定义路径），支持 `--browser auto|msedge|chrome|playwright|system` 与环境变量 `CNKI_DL_BROWSER`，即使未装 Playwright 内置浏览器也可直接调用桌面现有浏览器。
+- **风控分级自动回退**：识别知网安全验证、验证码、滑块、频控或下载受限（`RiskControlError`）后，自动依次切换其他已安装桌面浏览器通道（`msedge` / `chrome`）重试；若所有自动通道仍受风控，传入 `--open-in-desktop`（MCP `server.py` 默认开启 `open_in_desktop_on_block=True`）将直接调用桌面现有浏览器打开失败链接，复用用户日常机构登录态人工完成验证与下载。
+- **自检扩充至 31 项**：`tests/skilltest.py` 新增多浏览器回退链规划单测，验证在无 Playwright 内置浏览器或指定 `msedge`/`auto` 时正确编排桌面浏览器回退顺序。
 
 ### 2026-12-11 法源专业规范、脚本回归与模板补齐（v2.2）
 
