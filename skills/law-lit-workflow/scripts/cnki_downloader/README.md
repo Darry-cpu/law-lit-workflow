@@ -23,8 +23,18 @@
 ## 用法（命令行，推荐）
 
 ```bash
-# urls.txt 每行一个知网摘要页 URL，可带 # 注释
-python download.py --file urls.txt --out "<本次任务子文件夹>" --delay 4
+# 1) 查看本机已探测到的 Playwright 与桌面现有浏览器（Edge / Chrome / Firefox）
+python download.py --list-browsers
+
+# 2) 默认 auto 模式（自动分级尝试 Playwright 内置 → 桌面 Edge → 桌面 Chrome；仍遇风控自动用桌面浏览器打开）
+python download.py --file urls.txt --out "<本次任务子文件夹>" --delay 4 --open-in-desktop
+
+# 3) 直接指定桌面现有浏览器（无需安装 Playwright 内置 Chromium）
+python download.py --file urls.txt --browser msedge --out "<本次任务子文件夹>" --open-in-desktop
+python download.py --file urls.txt --browser chrome --out "<本次任务子文件夹>" --open-in-desktop
+
+# 4) 纯桌面浏览器直开模式（不经过 Playwright，直接用本机日常桌面浏览器打开摘要页人工下载）
+python download.py --file urls.txt --browser system --out "<本次任务子文件夹>"
 ```
 
 ## 环境变量
@@ -33,7 +43,8 @@ python download.py --file urls.txt --out "<本次任务子文件夹>" --delay 4
 |---|---|---|
 | `CNKI_MCP_HOME` | 知网浏览器档案根目录 | `~/.cnki-mcp` |
 | `CNKI_DL_OUT` | PDF 默认输出目录 | `~/Downloads/知网文献` |
-| `PLAYWRIGHT_BROWSERS_PATH` | 浏览器安装目录 | 自动探测 |
+| `CNKI_DL_BROWSER` | 默认首选浏览器（`auto` / `msedge` / `chrome` / `playwright` / `system`） | `auto` |
+| `PLAYWRIGHT_BROWSERS_PATH` | Playwright 浏览器目录（仅用内置 Chromium 时需要） | 自动精确匹配版本号 |
 
 ## 三个必须知道的行为
 

@@ -38,9 +38,9 @@
 | 配套脚本 | `scripts/` 下 11 个 ＋ `cnki_downloader/` 可选组件（下载器＋MCP 外壳） |
 | 参考细则 | `references/` 四份：知网与 PDF 指南、冲突裁决、期刊白名单（JSON）、Word 与渲染指南 |
 | 阶段模板 | `assets/` 三份：证据映射模板、交接（HANDOVER）模板、精读卡模板 |
-| 自检 | `tests/skilltest.py` 共 **30 项**（含逆向门控、回归、安全校验），**本机实测 30/30 通过** |
+| 自检 | `tests/skilltest.py` 共 **31 项**（含逆向门控、回归、安全与回退链编排），**本机实测 31/31 通过** |
 | 知网检索链路 | 已修复并实测通过（`login` 无头预检补丁、并发实例检测，详见 `references/cnki-and-pdf-guide.md`） |
-| PDF 下载链路 | 实测通过：检索→取 URL→落盘，成功得到 10 页 / 834 KB 的真实 PDF；下载器现仅放行知网官方域名 |
+| PDF 下载链路 | 实测通过：检索→取 URL→落盘，成功得到 10 页 / 834 KB 的真实 PDF；下载器仅放行知网官方域名，并提供桌面浏览器回退链 |
 | 近期实绩 | 一篇刑法论文（约 1.23 万字、52 条真页下注）已按本流程从检索跑到 Word 交付 |
 
 **已知限制（接手前务必知道）**
@@ -60,6 +60,9 @@
 6. **MCP 下载工具受 30 秒调用上限**：整条下载流程通常超过它，**批量下载走命令行**，MCP 工具适合单篇补漏。
 7. **检索年份是滚动的**：`year_from = 当前系统年份 - 5`、`year_to = 当前系统年份`，
    可用 `python scripts/journal_filter.py --years` 取当前窗口，不写死具体年份。
+8. **下载器有回退链，且会识别风控**：Playwright 引擎下载失败时会回落到本机桌面浏览器（注册表探测
+   Chrome/Edge）打开页面，此时可能需人工完成验证；若命中知网风控页，会明确抛 `RiskControlError`，
+   属站点反爬而非脚本故障。
 
 **维护要点**
 
@@ -180,11 +183,17 @@ cp -r skills/law-lit-workflow ~/.config/mimocode/skills/
 python ~/.agents/skills/law-lit-workflow/tests/skilltest.py
 ```
 
-预期输出：`结果：通过 30 / 失败 0 / 跳过 0（共 30）`。
+预期输出：`结果：通过 31 / 失败 0 / 跳过 0（共 31）`。
 
 ---
 
 ## 更新记录
+
+### 2026-12-11 知网下载器解绑内置浏览器与风控桌面回退（v2.3）
+
+- **不锁死 Playwright 内置 Chromium**：`scripts/cnki_downloader/download.py` 新增 `detect_desktop_browsers()` 与 `build_browser_plan()`，自动探测本机已安装的桌面浏览器（Microsoft Edge、Google Chrome、Firefox 及 `--browser-exe` 自定义路径），支持 `--browser auto|msedge|chrome|playwright|system` 与环境变量 `CNKI_DL_BROWSER`，即使未装 Playwright 内置浏览器也可直接调用桌面现有浏览器。
+- **风控分级自动回退**：识别知网安全验证、验证码、滑块、频控或下载受限（`RiskControlError`）后，自动依次切换其他已安装桌面浏览器通道（`msedge` / `chrome`）重试；若所有自动通道仍受风控，传入 `--open-in-desktop`（MCP `server.py` 默认开启 `open_in_desktop_on_block=True`）将直接调用桌面现有浏览器打开失败链接，复用用户日常机构登录态人工完成验证与下载。
+- **自检扩充至 31 项**：`tests/skilltest.py` 新增多浏览器回退链规划单测，验证在无 Playwright 内置浏览器或指定 `msedge`/`auto` 时正确编排桌面浏览器回退顺序。
 
 ### 2026-12-11 法源专业规范、脚本回归与模板补齐（v2.2）
 
@@ -195,7 +204,7 @@ python ~/.agents/skills/law-lit-workflow/tests/skilltest.py
 
 ### 2026-12-11 架构与质量全面升级（v2.0）
 
-- **补入「项目概况与现状（归档说明）」**：交代当前状态（含自检 30/30）、7 条已知限制、维护要点与归档产物结构，便于接手者一眼看清现状与坑。
+- **补入「项目概况与现状（归档说明）」**：交代当前状态（含自检 31/31）、8 条已知限制、维护要点与归档产物结构，便于接手者一眼看清现状与坑。
 
 - **修复主分支自检失败与跨平台硬编码**：清除 `cnki_preflight.py`、`cnki_downloader/download.py`、`server.py` 中残留的盘符硬编码路径；`skilltest.py` 升级为 `rglob("*.py")` 递归扫描并扩充至 **24 项正反向全覆盖自检**（新增 4 项逆向违规拦截断言），`validate_skill.py` 达成 **0 错误 0 警告**。
 - **修复 P1 期刊白名单重大匹配漏洞并扩充至 73 刊**：新增 `references/journal-whitelist.json` 与 `scripts/journal_filter.py`，废除会导致《时代法学》误中《法学》的「子串包含匹配」，改为去书名号/卷期与别名映射后的**精确集合匹配**；补齐《政法论丛》《国际法研究》《中国海商法研究》《交大法学》《法制现代化研究》等核心法学期刊，补全 CSSCI 主刊重叠集以确保多体系标签准确，修正《民主与法制》体系归属。

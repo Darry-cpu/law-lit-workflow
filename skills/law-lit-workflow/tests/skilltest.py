@@ -344,6 +344,24 @@ try:
     rc_dl, o_dl = run([PY_MAIN, "-c", dl_check_code])
     check("安全：cnki_downloader 仅放行知网官方域名（拦截伪造域名）", rc_dl == 0 and "OK" in o_dl)
 
+    # 19) 回退策略：不锁死 Playwright 内置浏览器，遇缺失/风控正确编排桌面浏览器回退链
+    plan_check_code = (
+        f"import sys; sys.path.insert(0, r'{SCR / 'cnki_downloader'}'); "
+        f"import download as dl; from pathlib import Path; "
+        f"fake_desk = {{'msedge': Path('msedge.exe'), 'chrome': Path('chrome.exe')}}; "
+        f"p1 = dl.build_browser_plan('auto', desktop_browsers=fake_desk, has_playwright_chromium=False); "
+        f"assert [x['value'] for x in p1] == ['msedge', 'chrome'], p1; "
+        f"p2 = dl.build_browser_plan('auto', desktop_browsers=fake_desk, has_playwright_chromium=True); "
+        f"assert [x['kind'] for x in p2] == ['playwright', 'channel', 'channel'], p2; "
+        f"p3 = dl.build_browser_plan('msedge', desktop_browsers=fake_desk, has_playwright_chromium=True); "
+        f"assert p3[0]['value'] == 'msedge' and len(p3) == 3, p3; "
+        f"p4 = dl.build_browser_plan('system', desktop_browsers=fake_desk, has_playwright_chromium=True); "
+        f"assert p4[0]['kind'] == 'system', p4; "
+        f"print('OK')"
+    )
+    rc_pl, o_pl = run([PY_MAIN, "-c", plan_check_code])
+    check("回退：cnki_downloader 多桌面浏览器回退链编排正确", rc_pl == 0 and "OK" in o_pl)
+
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

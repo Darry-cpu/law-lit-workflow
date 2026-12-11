@@ -74,7 +74,7 @@ description: 法学文献端到端工作流：选题四问门控 → 知网核�
 
 1. **创建本次任务专属 PDF 目录**：用户确认入选清单后，立即建立 `%USERPROFILE%\Downloads\知网文献\<YYYY-MM-DD>_<研究主题短名>\`（续作除外），将该目录绝对路径写入 `plan/sources.md` 顶部，并登记每篇入选文献（`D编号 | 题录 | 刊名年期 | 起止页码 | 知网链接 | 体系 | PDF绝对路径 | MD路径`）。
 2. **严格执行 P1→P2 释放档案四步协议**（防 `Cookies` / `lockfile` 独占锁冲突）：
-   ① 确认本轮所需摘要页 URL 已全部记入 `plan/sources.md` → ② 调用 `cnki-mcp` 的 **`logout`** 释放浏览器档案 → ③ 批量下载 PDF 到本次任务子文件夹（大批量优先用命令行 `python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<本次任务子文件夹>" --delay 4`，单篇补漏可用 `cnki-dl` 的 `download_papers`） → ④ 若需补检再 `login`。
+   ① 确认本轮所需摘要页 URL 已全部记入 `plan/sources.md` → ② 调用 `cnki-mcp` 的 **`logout`** 释放浏览器档案 → ③ 批量下载 PDF 到本次任务子文件夹（大批量优先用命令行 `python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<本次任务子文件夹>" --delay 4 --open-in-desktop`，**不锁死 Playwright 内置浏览器**，遇风控自动切换桌面 Edge/Chrome 或转交桌面现有浏览器接管；单篇补漏可用 `cnki-dl` 的 `download_papers`） → ④ 若需补检再 `login`。
 3. **核验与补缺**：将下载落地（或用户补给归入该目录）的 PDF 规范重命名后，把真实绝对路径与起止印刷页码（缺页码时直接核对 PDF 首页刊眉/版记）回填至 `plan/sources.md`。
 
 ## P3 PDF → Markdown
