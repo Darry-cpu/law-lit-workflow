@@ -1,6 +1,28 @@
 # 知网检索、PDF 下载与存放排障指南（P1 / P2 按需参考）
 
-本文件收录 `cnki-mcp` 检索、`cnki-dl`（及随附 `scripts/cnki_downloader/`）批量下载、多实例锁冲突体检与 PDF 任务目录隔离的完整操作细则。
+本文件收录 `cnki-mcp`（自动检索）与 `cnki-dl`（自动下载）的**新电脑一键开通**、登录态探路、多实例锁排障与 PDF 任务目录隔离的完整操作细则。
+
+---
+
+## 零、新电脑一键开通知网 MCP（免 `uv`、自动打补丁、自动写客户端配置）
+
+任何装有 **Python >= 3.11**（推荐 3.12）的新电脑，直接执行以下任一命令即可全自动打通 `cnki-mcp`（知网检索）与 `cnki-dl`（知网下载）：
+
+```powershell
+# 方式 1（推荐）：装齐全部写作依赖 + 同步开通知网 MCP + 跑完 40 项自检
+python "<技能目录>/scripts/setup_env.py" --install
+
+# 方式 2：单独安装/修复知网 MCP 并自动写入客户端配置文件
+python "<技能目录>/scripts/setup_cnki_mcp.py" --install --register-mcp
+```
+
+脚本会自动完成以下 6 件事，全程无需手工安装 `uv`、无需手工改源码、无需手敲 JSON：
+1. 在 `~/.law-lit-workflow/cnki-venv` 建立独立 Python 虚拟环境并安装 `cnki-mcp`（一套环境自带 `mcp` + `playwright`，同时供 `cnki-mcp` 检索与 `cnki-dl` 下载使用，默认 PyPI 受阻时自动切清华镜像源）；
+2. 自动给 `cnki_mcp/server/tool_registry.py` 打好**登录防自锁补丁**（同时兼容 `0.2.0` 与 `0.2.1`），移除 `auth.ensure_login()` 无头抢锁逻辑；
+3. 自动给 `cnki_mcp/core/runtime.py` 与 `auth.py` 打好**桌面浏览器通道补丁**：Windows 有自带 Edge 或 Chrome 时自动绑定同一桌面浏览器引擎（`CNKI_BROWSER_CHANNEL` 与 `CNKI_DL_BROWSER` 保持一致以共享 Cookies），直接省去 139 MB Playwright Chromium 下载；
+4. 自动初始化 `~/.cnki-mcp/profiles/default` 与 `config.json`，避免新电脑首次启动 `cnki-mcp serve --transport stdio` 因无档案而直接退出；
+5. 自动探测并备份后合并写入本机 AI 客户端配置（Antigravity / WorkBuddy / MiMoCode / Cursor / Claude Code / Windsurf；已有插件配置时自动跳过防重复实例），同时打印标准 JSON 供任意其他客户端粘贴；
+6. **一次性机构登录**：重启 AI 客户端后，运行一次 `python "<技能目录>/scripts/setup_cnki_mcp.py" --login`（或直接在对话中说“先登录知网”），在弹出的 Edge/Chrome 窗口中完成学校/机构登录一次，登录态即持久化保存。
 
 ---
 
@@ -27,7 +49,10 @@
    - **处置**：运行 `python "<技能目录>/scripts/cnki_preflight.py" --fix`（自动保留最新实例、清理多余实例与孤儿浏览器，绝不误杀当前活链浏览器）。**切忌靠反复点「重载」排障**——重载只会再多起一个实例。
 2. **根因 B：上游 `cnki_mcp` 未打补丁时的 `auth.ensure_login()` 无头预检自锁**
    - 上游 `cnki_mcp/core/auth.py` 在 `login` 工具内会另起一个 headless Chromium 打开**同一个档案目录**检查登录态，只要有残留浏览器就会等单例锁直至 30 秒超时。
-   - `cnki_preflight.py` 会自动检测本机安装的 `tool_registry.py` 是否仍含 `ensure_login` 并报告补丁状态。若显示「未打补丁」，可在 `cnki_mcp/server/tool_registry.py` 的 `login` 处理函数中移除无头 `ensure_login()` 预检、直接启动可见持久化上下文，并用 `uv pip install --python <cnki-mcp-venv-python> <源码目录>` 安装（勿用 `uv tool install --reinstall` 以免覆盖补丁）。
+   - `cnki_preflight.py` 会自动检测本机安装的 `tool_registry.py` 与 `runtime.py` 补丁状态。若显示「未打补丁」或变量笔误，**无需手工编辑源码**，直接运行一条命令一键幂等修补（自动先备份 `.bak`）：
+     ```powershell
+     python "<技能目录>/scripts/setup_cnki_mcp.py" --patch
+     ```
    - 若 `--fix` 后仍卡死，再执行 `python "<技能目录>/scripts/cnki_preflight.py" --restart-mcp` 结束整条服务链，随后在客户端手动重开该 MCP 服务器。
 
 ---

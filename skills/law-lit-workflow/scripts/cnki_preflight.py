@@ -53,7 +53,7 @@ def _browser_candidates() -> list[Path]:
 
 PS_LIST = (
     "Get-CimInstance Win32_Process | "
-    "Where-Object { $_.Name -match 'chrome|python|node|cnki-mcp' } | "
+    "Where-Object { $_.Name -match 'chrome|msedge|python|node|cnki-mcp' } | "
     "Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | ConvertTo-Json -Compress"
 )
 
@@ -104,7 +104,9 @@ def classify(procs: list[dict]) -> dict:
     chrome_main = {
         pid
         for pid, p in by_pid.items()
-        if "chrome.exe" in cmd(p) and ".cnki-mcp" in cmd(p) and "--type=" not in cmd(p)
+        if ("chrome.exe" in cmd(p) or "msedge.exe" in cmd(p))
+        and ".cnki-mcp" in cmd(p)
+        and "--type=" not in cmd(p)
     }
 
     def belongs_to_live_chain(pid: int) -> bool:
@@ -173,9 +175,14 @@ def classify(procs: list[dict]) -> dict:
 
 
 def check_cnki_mcp_patch() -> str:
-    """探测本机安装的 cnki-mcp tool_registry.py login 工具是否已移除 ensure_login 无头预检。"""
+    """探测本机安装的 cnki-mcp 补丁状态（同时检查独立 venv / uv / MiMoCode 路径）。"""
     appdata = os.environ.get("APPDATA")
-    candidates: list[Path] = []
+    venv_root = Path(os.environ.get("CNKI_MCP_VENV") or (Path.home() / ".law-lit-workflow" / "cnki-venv"))
+    candidates: list[Path] = [
+        venv_root / "Lib" / "site-packages" / "cnki_mcp" / "server" / "tool_registry.py",
+    ]
+    if (venv_root / "lib").is_dir():
+        candidates.extend((venv_root / "lib").glob("python*/site-packages/cnki_mcp/server/tool_registry.py"))
     if appdata:
         candidates.append(
             Path(appdata) / "uv" / "tools" / "cnki-mcp" / "Lib" / "site-packages"
@@ -194,11 +201,26 @@ def check_cnki_mcp_patch() -> str:
                 ln for ln in login_body.splitlines() if not ln.lstrip().startswith("#")
             )
             if "ensure_login" in uncommented:
-                return f"未打补丁（{tr} 的 login 仍调用 ensure_login 无头预检，残留浏览器时易抢锁超时）"
+                return f"未打补丁（{tr} 仍含 ensure_login 无头预检；请运行 python scripts/setup_cnki_mcp.py --patch 一键修复）"
             if "state.profile" in uncommented:
-                return f"补丁有变量笔误（{tr} 的 login 仍返回未定义的 state.profile，应改为 resolved_profile）"
-            return f"已打补丁（{tr.parent.name}/tool_registry.py 已移除 login 无头预检）"
-    return "未定位到 cnki_mcp 源码路径（跳过补丁核查）"
+                return f"补丁有变量笔误（{tr} 仍返回 state.profile；请运行 python scripts/setup_cnki_mcp.py --patch 一键修复）"
+            rt = tr.parent.parent / "core" / "runtime.py"
+            has_desk_patch = rt.is_file() and "[law-lit-workflow]" in rt.read_text(encoding="utf-8", errors="replace")
+            desk_note = "；已支持桌面 Edge/Chrome 回退" if has_desk_patch else "（可运行 setup_cnki_mcp.py --patch 附加桌面 Edge/Chrome 回退）"
+            return f"已打补丁（{tr.parent.name}/tool_registry.py 已移除 login 无头预检{desk_note}）"
+    return "未定位到 cnki_mcp 源码路径（可运行 python scripts/setup_cnki_mcp.py --install --register-mcp 一键开通）"
+
+
+def detect_desktop_browsers_safe() -> dict[str, Path]:
+    dl_dir = Path(__file__).resolve().parent / "cnki_downloader"
+    if str(dl_dir) not in sys.path:
+        sys.path.insert(0, str(dl_dir))
+    try:
+        import download as dl  # type: ignore
+
+        return dl.detect_desktop_browsers()
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def is_lockfile_held() -> bool:
@@ -297,10 +319,16 @@ def main() -> int:
         issues += 1
         print(f"  多余 PID：{info['dl_dup']}")
 
-    print("== 5. 下载用浏览器 ==")
+    print("== 5. 下载与检索用浏览器 ==")
     browser = pick_browser_dir()
-    print(f"  {'✓ ' + str(browser) if browser else '✗ 未找到 chromium，需执行 playwright install chromium'}")
-    if not browser:
+    desktop_b = detect_desktop_browsers_safe()
+    has_desk_chromium = ("msedge" in desktop_b) or ("chrome" in desktop_b)
+    if browser:
+        print(f"  ✓ Playwright 内置：{browser}")
+    if desktop_b:
+        print(f"  ✓ 桌面现有浏览器：{', '.join(desktop_b)}")
+    if not browser and not has_desk_chromium:
+        print("  ✗ 未找到 Playwright Chromium 或桌面 Edge/Chrome，请安装浏览器或运行 playwright install chromium")
         issues += 1
 
     print("== 6. 下载临时目录 ==")

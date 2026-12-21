@@ -534,6 +534,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"请在浏览器窗口完成验证/下载后，将 PDF 归入本次任务目录：{out_dir}")
         return 0
 
+    # 若当前系统 Python 未装 playwright，但本技能独立知网 venv 已安装，则自动无缝转交给 venv Python
+    import importlib.util
+
+    if importlib.util.find_spec("playwright") is None and os.environ.get("_CNKI_DL_REEXEC") != "1":
+        venv_root = Path(os.environ.get("CNKI_MCP_VENV") or (Path.home() / ".law-lit-workflow" / "cnki-venv"))
+        venv_py = venv_root / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        if venv_py.is_file():
+            re_env = os.environ.copy()
+            re_env["_CNKI_DL_REEXEC"] = "1"
+            re_argv = list(argv) if argv is not None else sys.argv[1:]
+            return subprocess.run([str(venv_py), str(Path(__file__).resolve()), *re_argv], env=re_env).returncode
+
     plan = build_browser_plan(
         preferred=args.browser,
         browser_exe=args.browser_exe,

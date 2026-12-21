@@ -1,6 +1,6 @@
 ---
 name: law-lit-workflow
-description: 法学文献与论文端到端工作流：一键环境体检 → P0 选题四问与法学红队纠错批判 → 知网核心期刊精确白名单检索（支持 cnki-mcp 自动检索与无 MCP 网页导出 TXT/CSV 零配置降级）→ PDF 多桌面浏览器回退下载 → 印刷页码锚点与单篇精读 → 证据映射 → 文献综述/规范论文/法学实证论文写作 → 法学引注核查 → 原生页下注 Word、去 AI 味另存与渲染验收。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
+description: 法学文献与论文端到端工作流：一键环境安装与知网 MCP（cnki-mcp 检索 + cnki-dl 下载）免 uv 自动开通与打补丁 → P0 选题四问与法学红队纠错批判 → 知网核心期刊精确白名单检索（支持全自动 MCP 或网页导出 TXT/CSV 降级）→ 多桌面浏览器回退 PDF 下载 → 印刷页码锚点与单篇精读 → 证据映射 → 综述/规范论文/实证论文写作 → 法学引注核查 → 原生页下注 Word、去 AI 味另存与渲染验收。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
 ---
 
 # 法学文献与论文端到端工作流（law-lit-workflow）
@@ -37,7 +37,7 @@ description: 法学文献与论文端到端工作流：一键环境体检 → P0
 
 - **工作目录结构**：在当前项目工作目录下建立 `plan/`、`reading/`、`reading/paged/`、`reading/cards/`、`synthesis/`、`output/`。**严禁将 PDF 复制进项目目录**。
 - **跨会话断点续作**：中断前直接复制 `assets/handover-template.md` 填全 `plan/HANDOVER.md`（进度、已拍板决策、各产物路径及**本次任务 PDF 子文件夹绝对路径**）；续作首动作先读它并沿用原 PDF 子文件夹。
-- **跨宿主与零基础新电脑开箱约定（Python ≥ 3.10）**：新电脑首次使用先跑 `python "<技能目录>/scripts/setup_env.py"`（缺依赖直接 `--install` 一键补齐，有桌面 Edge/Chrome 时自动免装 139 MB Playwright 内核）。**未安装 `cnki-mcp`/`cnki-dl` 时严禁报错阻塞**，自动切入「免 MCP 标准模式」（浏览器搜知网导出 TXT/CSV → `journal_filter.py` 过滤 → 浏览器下载 PDF 归入任务子目录 → P3–P9.5 全自动）。
+- **跨宿主与零基础新电脑一键开通（推荐 Python ≥ 3.11）**：新电脑首次使用只需跑一条命令 `python "<技能目录>/scripts/setup_env.py" --install`，自动装齐核心依赖并调用 `scripts/setup_cnki_mcp.py` 免 `uv` 安装 `cnki-mcp`＋`cnki-dl`、自动打好登录防自锁与桌面 Edge/Chrome 复用补丁（免下 139 MB 内核）、初始化默认档案并写入本机客户端 MCP 配置；重启客户端后跑一次 `setup_cnki_mcp.py --login` 完成机构登录即永久直用。若受离线或 Python 3.10 限制暂未开通知网 MCP，严禁报错阻塞，自动走「免 MCP 降级通路」（网页导出 TXT/CSV → `journal_filter.py`）。
 
 ---
 
@@ -200,11 +200,11 @@ python "<技能目录>/scripts/pdfpages.py" "reading/paged/D01_短题名.md" "<P
 
 ## 技能自检（新电脑装完先跑一遍）
 
-1. **一键环境体检 / 装依赖**：`python "<技能目录>/scripts/setup_env.py" --install`（自动装必选依赖并检测桌面 Edge/Chrome，装完自动触发自检）。
-2. **单独跑离线自检（36 项全覆盖）**：`python "<技能目录>/tests/skilltest.py"`（**通过标准：FAIL 数为 0**）。
+1. **一键全套安装（核心依赖＋知网 MCP 自动开通＋自检）**：`python "<技能目录>/scripts/setup_env.py" --install`（单独开通知网 MCP 可跑 `scripts/setup_cnki_mcp.py --install --register-mcp`，首次机构登录跑 `--login`）。
+2. **单独跑离线自检（40 项全覆盖）**：`python "<技能目录>/tests/skilltest.py"`（**通过标准：FAIL 数为 0**）。
 
 ## 自带脚本、参考与模板清单
 
-- **脚本（`scripts/`）**：`setup_env.py`（新电脑一键环境体检与安装）、`topic_redteam.py`（P0 法学红队记录生成与硬校验）、`journal_filter.py`（P1 白名单精确过滤，支持 JSON/RefWorks/GB-T 7714 TXT/CSV）、`cnki_preflight.py`（P1/P2 知网进程与锁体检）、`cnki_downloader/`（P2 可选批量下载器，支持桌面 Edge/Chrome 风控回退）、`mdconvert.py`（P3 转 MD）、`pdfpages.py`（P3.5 印刷页锚点）、`carddigest.py`（P4/P5 精读卡抽检）、`citecheck.py`（P8/P9.5 引注核查）、`md2docx.py`（P9 原生页下注 Word 生成）、`stripbold.py`（P9.4 正文去加粗）、`fixquotes.py`（P9/P9.4 引号规范）、`docxcheck.py`（P9.5 Word 四要件与版式核查）、`papercheck.py`（P9.5 成稿硬指标核查）。
+- **脚本（`scripts/`）**：`setup_env.py`（新电脑一键全套安装与体检）、`setup_cnki_mcp.py`（免 `uv` 一键安装 `cnki-mcp`＋`cnki-dl`、自动打防自锁与桌面浏览器补丁、初始化档案并写入客户端 MCP 配置）、`topic_redteam.py`（P0 法学红队生成与硬校验）、`journal_filter.py`（P1 精确白名单过滤，兼容 JSON/TXT/CSV）、`cnki_preflight.py`（P1/P2 进程与锁体检）、`cnki_downloader/`（P2 批量下载器与 `cnki-dl` 服务，支持桌面 Edge/Chrome 风控回退）、`mdconvert.py`（P3 转 MD）、`pdfpages.py`（P3.5 页码锚点）、`carddigest.py`（P4/P5 精读卡抽检）、`citecheck.py`（P8/P9.5 引注核查）、`md2docx.py`（P9 原生页下注 Word）、`stripbold.py`（P9.4 去加粗）、`fixquotes.py`（P9/P9.4 引号规范）、`docxcheck.py`（P9.5 Word 四要件核查）、`papercheck.py`（P9.5 成稿硬指标核查）。
 - **按需参考（`references/`）**：`topic-redteam-guide.md`、`journal-whitelist.json`、`cnki-and-pdf-guide.md`、`word-and-rendering-guide.md`、`conflict-resolutions.md`。
 - **可复制模板（`assets/`）**：`topic-redteam-template.md`（P0 红队批判模板）、`reading-card-template.md`（P4 精读卡九节模板）、`evidence-map-template.md`（P6 六类法源证据映射表模板）、`handover-template.md`（跨会话断点续作模板）。

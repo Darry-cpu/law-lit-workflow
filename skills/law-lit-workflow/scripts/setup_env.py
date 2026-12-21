@@ -1,18 +1,20 @@
 # -*- coding: utf-8 -*-
-"""law-lit-workflow 小白一键环境医生与安装引导器（兼容 Windows / macOS / Linux）。
+"""law-lit-workflow 小白一键环境医生与全套安装器（兼容 Windows / macOS / Linux）。
 
-让任何新电脑零门槛上手：
-1. 检查 Python 版本（要求 >= 3.10）；
-2. 检查并按需一键安装必选依赖（pypdf / python-docx / lxml / markitdown[pdf]）与推荐出图库（pypdfium2）；
-3. 自动探测桌面现有浏览器（Edge / Chrome / Firefox），有桌面 Edge/Chrome 时明示免下 139 MB Playwright 内核；
-4. 自动探测 WPS / LibreOffice（用于 PDF 渲染验收）与可选知网 MCP（未装时不报错，直接提示免配置开跑路径）；
+让任何新电脑一条命令即可把「写作核心依赖 + 知网自动检索 cnki-mcp + 知网自动下载 cnki-dl」全部打通：
+1. 检查 Python 版本（核心脚本 >= 3.10；全自动知网 MCP 推荐 >= 3.11 / 3.12）；
+2. 检查并一键安装必选核心依赖（pypdf / python-docx / lxml / markitdown[pdf]）与推荐看图库（pypdfium2）；
+3. 自动调用 scripts/setup_cnki_mcp.py 在独立隔离环境（~/.law-lit-workflow/cnki-venv，无需 uv）安装
+   cnki-mcp 与 cnki-dl，自动打好「登录防自锁 + 复用桌面 Edge/Chrome（省 139 MB 内核）」全套补丁，
+   初始化默认档案并自动合并写入本机 AI 客户端 MCP 配置（不覆盖已有自定义配置）；
+4. 自动探测 Office PDF 转换器（WPS / Word / LibreOffice）；
 5. 安装后自动调用 tests/skilltest.py 一键验收全绿。
 
 用法::
 
-    python scripts/setup_env.py                      # 只读环境体检（不修改系统）
-    python scripts/setup_env.py --install            # 一键安装核心依赖并自动跑完自检
-    python scripts/setup_env.py --install-downloader # 额外安装 playwright 批量下载依赖
+    python scripts/setup_env.py                  # 只读环境体检（不修改系统）
+    python scripts/setup_env.py --install        # 一键装齐核心依赖 + 知网 MCP（自动打补丁+注册）并跑自检
+    python scripts/setup_env.py --install --no-cnki  # 仅装核心写作依赖（跳过知网 MCP）
 """
 from __future__ import annotations
 
@@ -25,8 +27,11 @@ import sys
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = SKILL_ROOT / "scripts"
 SKILLTEST = SKILL_ROOT / "tests" / "skilltest.py"
-DL_DIR = SKILL_ROOT / "scripts" / "cnki_downloader"
+DL_DIR = SCRIPTS_DIR / "cnki_downloader"
+SETUP_CNKI_MCP = SCRIPTS_DIR / "setup_cnki_mcp.py"
+TSINGHUA_PYPI = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
 REQUIRED_PKGS = [
     ("pypdf", "pypdf>=4.0", "P3.5 印刷页码锚点映射"),
@@ -38,10 +43,6 @@ REQUIRED_PKGS = [
 
 RECOMMENDED_PKGS = [
     ("pypdfium2", "pypdfium2>=4.0", "P9.5 PDF 转图片逐页看图验收"),
-]
-
-OPTIONAL_DOWNLOADER_PKGS = [
-    ("playwright", "playwright>=1.40", "P2 随附批量下载器（可选，可复用桌面 Edge/Chrome）"),
 ]
 
 
@@ -73,7 +74,8 @@ def detect_office_renderer() -> list[str]:
 
 
 def detect_desktop_browsers_safe() -> dict[str, Path]:
-    sys.path.insert(0, str(DL_DIR))
+    if str(DL_DIR) not in sys.path:
+        sys.path.insert(0, str(DL_DIR))
     try:
         import download as dl  # type: ignore
 
@@ -82,22 +84,38 @@ def detect_desktop_browsers_safe() -> dict[str, Path]:
         return {}
 
 
-def pip_install(specs: list[str]) -> bool:
+def load_cnki_setup_module():
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    try:
+        import setup_cnki_mcp as scm  # type: ignore
+
+        return scm
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def pip_install(specs: list[str], index_url: str | None = None) -> bool:
     unique_specs = list(dict.fromkeys(specs))
-    cmd = [sys.executable, "-m", "pip", "install", *unique_specs]
-    print(f"\n执行安装：{' '.join(cmd)}", flush=True)
-    r = subprocess.run(cmd)
-    return r.returncode == 0
+    base_cmd = [sys.executable, "-m", "pip", "install", *unique_specs]
+    if index_url:
+        cmd = [*base_cmd, "-i", index_url]
+        print(f"\n执行安装：{' '.join(cmd)}", flush=True)
+        return subprocess.run(cmd).returncode == 0
+
+    print(f"\n执行安装：{' '.join(base_cmd)}", flush=True)
+    if subprocess.run(base_cmd).returncode == 0:
+        return True
+    print(f"默认 PyPI 源受阻，自动切换清华镜像重试：{TSINGHUA_PYPI}", flush=True)
+    return subprocess.run([*base_cmd, "-i", TSINGHUA_PYPI]).returncode == 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="law-lit-workflow 小白一键环境检测与安装器")
-    ap.add_argument("--install", action="store_true", help="自动安装缺失的必选核心依赖与推荐出图库，并运行自检")
-    ap.add_argument(
-        "--install-downloader",
-        action="store_true",
-        help="额外安装 playwright 批量下载依赖（仅在无桌面 Edge/Chrome 时才下载内置 Chromium）",
-    )
+    ap = argparse.ArgumentParser(description="law-lit-workflow 小白一键环境体检与全套安装器")
+    ap.add_argument("--install", action="store_true", help="一键安装缺失核心依赖 + 开通知网 MCP（cnki-mcp/cnki-dl）并运行自检")
+    ap.add_argument("--no-cnki", action="store_true", help="配合 --install，仅安装核心写作依赖、跳过知网 MCP 自动安装")
+    ap.add_argument("--install-chromium", action="store_true", help="强制下载 Playwright 内置 Chromium 内核（有 Edge/Chrome 时一般无需此项）")
+    ap.add_argument("--index-url", default=None, help="自定义 pip 镜像源（失败时默认自动回退清华源）")
     ap.add_argument("--no-self-test", action="store_true", help="安装后不自动运行 skilltest.py")
     args = ap.parse_args()
 
@@ -108,10 +126,10 @@ def main() -> int:
     # 1) Python 版本
     ver = sys.version_info
     py_ok = (ver.major, ver.minor) >= (3, 10)
-    print(f"[{'PASS' if py_ok else 'FAIL'}] Python 版本：{ver.major}.{ver.minor}.{ver.micro}（要求 >= 3.10）")
+    print(f"[{'PASS' if py_ok else 'FAIL'}] Python 版本：{ver.major}.{ver.minor}.{ver.micro}（核心脚本 >= 3.10；知网 MCP 推荐 >= 3.11）")
     print(f"       当前解释器：{sys.executable}")
     if not py_ok:
-        print("\n请先安装 Python 3.10 及以上版本（推荐 Python 3.12），再重新运行本脚本。")
+        print("\n请先安装 Python 3.11 及以上版本（推荐 Python 3.12），再重新运行本脚本。")
         return 1
 
     # 2) 必选核心依赖
@@ -132,60 +150,80 @@ def main() -> int:
         if not ok:
             missing_rec_specs.append(spec)
 
-    # 4) 桌面浏览器与可选下载器
+    # 4) 桌面浏览器与知网自动检索/下载 MCP
     desktop_browsers = detect_desktop_browsers_safe()
-    pw_ok = can_import("playwright")
-    print("\n-- 桌面浏览器与知网下载器（可选，不锁死内置内核）--")
+    scm = load_cnki_setup_module()
+    cnki_pkgs = scm.find_cnki_mcp_package_dirs() if scm else []
+    cnki_regs = scm.find_existing_cnki_registrations() if scm else {"cnki-mcp": [], "cnki-dl": []}
+
+    print("\n-- 知网自动检索 + 自动下载 MCP（cnki-mcp + cnki-dl，免 uv 一键开通）--")
     if desktop_browsers:
-        names = ", ".join(f"{k}" for k in desktop_browsers)
-        print(f"  [PASS] 已探测到本机桌面浏览器：{names}")
-        print("         提示：下载器可直接复用本机 Edge/Chrome（--browser msedge / chrome），无需白下 139 MB 内置 Chromium！")
+        names = ", ".join(desktop_browsers)
+        print(f"  [PASS] 本机桌面浏览器：{names}（cnki-mcp 与下载器均可直接复用，免下 139 MB 内置 Chromium）")
     else:
-        print("  [INFO] 未探测到桌面 Edge/Chrome，如需自动下载可安装 playwright 并执行 playwright install chromium")
-    print(f"  [{'PASS' if pw_ok else 'INFO'}] playwright   (可选；未装时可直接用浏览器手动下载 PDF 归入任务子目录)")
+        print("  [INFO] 未探测到桌面 Edge/Chrome（安装知网 MCP 时将自动补装 Playwright Chromium）")
 
-    # 5) Office / PDF 转换器与可选 MCP
+    if cnki_pkgs:
+        print(f"  [PASS] cnki-mcp 程序包：已安装（{len(cnki_pkgs)} 处）")
+    else:
+        print("  [MISS] cnki-mcp 程序包：尚未安装（运行 --install 将在独立 venv 中免 uv 一键安装并自动打补丁）")
+
+    if cnki_regs["cnki-mcp"] and cnki_regs["cnki-dl"]:
+        print("  [PASS] 客户端 MCP 注册：cnki-mcp 与 cnki-dl 均已登记")
+    else:
+        missing_mcp = [k for k in ("cnki-mcp", "cnki-dl") if not cnki_regs[k]]
+        print(f"  [INFO] 客户端 MCP 注册：待登记 {', '.join(missing_mcp)}（运行 --install 自动合并写入客户端配置）")
+
+    # 5) Office / PDF 转换器
     office = detect_office_renderer()
-    has_uv = shutil.which("uv") is not None
-    has_cnki_mcp = shutil.which("cnki-mcp") is not None
-    print("\n-- Office 渲染与知网 MCP（均为可选增强，缺失不阻塞使用）--")
+    print("\n-- Office PDF 转换器（用于 P9.5 逐页看图验收）--")
     print(f"  [{'PASS' if office else 'INFO'}] docx→PDF 转换器：{', '.join(office) if office else '未检测到 WPS/Word/LibreOffice（可用手工另存 PDF 替代）'}")
-    if has_cnki_mcp:
-        print("  [PASS] 知网检索 MCP（cnki-mcp）：已安装（支持全自动 P1 检索）")
-    else:
-        print("  [INFO] 知网检索 MCP（cnki-mcp）：未安装（uv=" + ("已装" if has_uv else "未装") + "）")
-        print("         ▶ 小白可直接走【免配置标准模式】：在浏览器搜知网 → 导出 TXT/RefWorks 或 CSV →")
-        print("           用本技能 scripts/journal_filter.py 一键过三体系核心期刊白名单，后面 P2–P9.5 全自动！")
 
-    # 6) 按需执行自动安装
-    to_install: list[str] = []
+    # 6) 按需执行一键安装（核心依赖 + 知网 MCP）
     if args.install:
-        to_install.extend(missing_req_specs)
-        to_install.extend(missing_rec_specs)
-    if args.install_downloader:
-        if not pw_ok:
-            to_install.extend(spec for _, spec, _ in OPTIONAL_DOWNLOADER_PKGS)
+        to_install = [*missing_req_specs, *missing_rec_specs]
+        if to_install:
+            if not pip_install(to_install, index_url=args.index_url):
+                print("\n✗ 核心依赖安装失败，请检查网络连接。", file=sys.stderr)
+                return 1
+        else:
+            print("\n所有必选与推荐核心 Python 依赖均已就位。")
 
-    if to_install:
-        if not pip_install(to_install):
-            print("\n✗ pip 安装失败，请检查网络连接或镜像源（可加 -i https://pypi.tuna.tsinghua.edu.cn/simple）。", file=sys.stderr)
-            return 1
-        # 仅当明确要求装下载器且本机没有任何桌面 Edge/Chrome 时，才下载 Playwright Chromium 内核
-        if args.install_downloader and not ("msedge" in desktop_browsers or "chrome" in desktop_browsers):
-            print("\n本机未检测到桌面 Edge/Chrome，正在为 playwright 安装 Chromium 内核...")
-            subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"])
-    elif args.install:
-        print("\n所有必选与推荐 Python 依赖均已就位，无需重复安装。")
+        if not args.no_cnki and SETUP_CNKI_MCP.is_file():
+            print("\n" + "-" * 72)
+            print("正在一键开通知网 MCP（cnki-mcp 自动检索 + cnki-dl 自动下载）...")
+            print("-" * 72)
+            if cnki_pkgs and cnki_regs["cnki-mcp"] and cnki_regs["cnki-dl"]:
+                # 本机已有完整配置：仅确保防自锁与桌面浏览器补丁已打齐，绝不覆盖用户现成配置
+                cmd = [sys.executable, str(SETUP_CNKI_MCP), "--patch"]
+            else:
+                cmd = [sys.executable, str(SETUP_CNKI_MCP), "--install", "--register-mcp"]
+                if args.index_url:
+                    cmd += ["--index-url", args.index_url]
+                if args.install_chromium:
+                    cmd += ["--install-chromium"]
+            rc_cnki = subprocess.run(cmd).returncode
+            if rc_cnki != 0:
+                print(
+                    "\n⚠ 知网 MCP 自动开通未全部完成（可能受网络或 Python < 3.11 限制），"
+                    "但不影响核心写作功能。你可随时单独重跑：\n"
+                    f'  "{sys.executable}" "{SETUP_CNKI_MCP}" --install --register-mcp\n'
+                    "  或先走免 MCP 降级通路（浏览器导出知网 TXT/CSV + scripts/journal_filter.py）。"
+                )
 
-    # 7) 复查或给出下一步指引
+    # 7) 复查核心依赖
     still_missing = [spec for mod, spec, _ in REQUIRED_PKGS if not can_import(mod)]
     if still_missing:
-        print("\n结论：缺少必选依赖，请一键运行以下命令补齐：")
+        print("\n结论：缺少必选依赖，请一键运行以下命令补齐（含知网 MCP 同步开通）：")
         print(f'  "{sys.executable}" "{Path(__file__).resolve()}" --install')
         return 1
 
     print("\n" + "=" * 72)
-    print("✓ 核心运行环境已就绪！任何新电脑现在即可直接开跑 law-lit-workflow。")
+    if cnki_pkgs or (args.install and not args.no_cnki):
+        print("✓ 核心写作环境与知网 MCP 工具链已就绪！新电脑重启客户端即可直接开跑 law-lit-workflow。")
+    else:
+        print("✓ 核心写作环境已就绪！如需开通【知网自动检索 + 自动下载 MCP】，运行一条命令即可：")
+        print(f'  "{sys.executable}" "{Path(__file__).resolve()}" --install')
     print("=" * 72)
 
     if args.install and not args.no_self_test and SKILLTEST.is_file():

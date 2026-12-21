@@ -29,7 +29,7 @@ mcp = FastMCP("cnki-dl")
 def download_papers(
     urls: list[str],
     out_dir: str | None = None,
-    browser: str = "auto",
+    browser: str | None = None,
     open_in_desktop_on_block: bool = True,
 ) -> str:
     """下载知网论文 PDF 到本地（不锁死 Playwright 内置浏览器，遇风控自动切换桌面浏览器）。
@@ -37,7 +37,7 @@ def download_papers(
     Args:
         urls: 知网官方域名（kns.cnki.net / *.cnki.net）文章摘要页 URL 列表
         out_dir: 保存目录（强烈建议传入本次任务独立子文件夹）；省略时使用 ~/Downloads/知网文献
-        browser: 首选浏览器（auto / msedge / chrome / playwright / system），默认 auto 自动分级尝试
+        browser: 首选浏览器（auto / msedge / chrome / playwright / system），默认读取 CNKI_DL_BROWSER 或 auto
         open_in_desktop_on_block: 当自动通道仍因风控失败时，是否调用桌面现有浏览器打开失败链接供人工下载
 
     Returns:
@@ -46,7 +46,8 @@ def download_papers(
     if not urls:
         return "请提供至少一个文章 URL"
 
-    cmd = [sys.executable, str(DOWNLOAD_PY), *urls, "--browser", browser]
+    effective_browser = (browser or os.environ.get("CNKI_DL_BROWSER") or "auto").strip()
+    cmd = [sys.executable, str(DOWNLOAD_PY), *urls, "--browser", effective_browser]
     if out_dir:
         cmd += ["--out", out_dir]
     if open_in_desktop_on_block:

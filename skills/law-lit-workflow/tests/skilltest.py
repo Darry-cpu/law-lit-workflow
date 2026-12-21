@@ -113,13 +113,13 @@ check("4 份可复制模板（assets/）齐备", not missing_tpls, f"缺 {missin
 check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS.is_dir())
 
 need_scripts = [
-    "setup_env", "topic_redteam", "journal_filter", "cnki_preflight",
+    "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "cnki_preflight",
     "mdconvert", "pdfpages", "papercheck", "citecheck",
     "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
 found_scripts = {p.stem for p in SCR.glob("*.py")}
 check(
-    "13 个核心脚本随包分发",
+    "14 个核心脚本随包分发",
     set(need_scripts) <= found_scripts,
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
@@ -366,7 +366,7 @@ try:
 
     # 20) 一键环境医生 setup_env.py 只读体检
     rc_env, o_env = run([PY_MAIN, str(SCR / "setup_env.py")])
-    check("环境医生：setup_env.py 只读体检正常运行", rc_env == 0 and "核心运行环境已就绪" in o_env)
+    check("环境医生：setup_env.py 只读体检正常运行", rc_env == 0 and "核心写作环境" in o_env)
 
     # 21) P0 法学红队：生成骨架 + 合规填写后正向通过
     rt_ok = tmp / "redteam_ok.md"
@@ -440,6 +440,94 @@ try:
         and "入选候选 1 条，排除 1 条" in o_rw
         and "入选候选 1 条，排除 1 条" in o_csv,
     )
+
+    # 25) 知网 MCP 一键安装器只读体检与标准 JSON 输出
+    rc_scm_chk, o_scm_chk = run([PY_MAIN, str(SCR / "setup_cnki_mcp.py"), "--check"])
+    rc_scm_cfg, o_scm_cfg = run([PY_MAIN, str(SCR / "setup_cnki_mcp.py"), "--print-config"])
+    check(
+        "知网 MCP：setup_cnki_mcp.py 只读体检与标准配置生成正常",
+        rc_scm_chk == 0 and rc_scm_cfg == 0 and '"cnki-mcp"' in o_scm_cfg and '"cnki-dl"' in o_scm_cfg,
+    )
+
+    # 26) 自动打补丁：兼容上游 cnki-mcp 0.2.1 与 0.2.0 tool_registry.py，幂等且保留 .bak
+    patch_tr_code = (
+        f"import sys; from pathlib import Path; sys.path.insert(0, r'{SCR}'); "
+        f"import setup_cnki_mcp as scm; "
+        f"base = Path(r'{tmp}') / 'fake_cnki_tr'; base.mkdir(parents=True, exist_ok=True); "
+        f"src_021 = ("
+        f"'from typing import Any\\n'"
+        f"'class S:\\n'"
+        f"'    def login(self, profile: str | None = None) -> dict[str, Any]:\\n'"
+        f"'        resolved_profile = auth.require_profile(profile)\\n'"
+        f"'        if self.worker.is_running and self.worker.current_profile == resolved_profile:\\n'"
+        f"'            return {{\"success\": True, \"profile\": resolved_profile}}\\n'"
+        f"'        with ThreadPoolExecutor(max_workers=1) as executor:\\n'"
+        f"'            state = executor.submit(auth.ensure_login, profile=resolved_profile).result()\\n'"
+        f"'        self.worker.start(profile=state.profile)\\n'"
+        f"'        return {{\"success\": True, \"profile\": state.profile}}\\n'"
+        f"'    def logout(self):\\n'"
+        f"'        return None\\n'"
+        f"); "
+        f"p1 = base / 'tr_021.py'; p1.write_text(src_021, encoding='utf-8'); "
+        f"st1, _ = scm.patch_tool_registry(p1); "
+        f"txt1 = p1.read_text(encoding='utf-8'); "
+        f"assert st1 == 'patched' and p1.with_suffix('.py.bak').is_file(); "
+        f"assert 'auth.ensure_login' not in txt1 and 'state.profile' not in txt1 and 'resolved_profile' in txt1; "
+        f"st2, _ = scm.patch_tool_registry(p1); assert st2 == 'already_patched'; "
+        f"src_020 = src_021.replace('with ThreadPoolExecutor(max_workers=1) as executor:\\n            state = executor.submit(', 'state = _AUTH_EXECUTOR.submit('); "
+        f"p2 = base / 'tr_020.py'; p2.write_text(src_020, encoding='utf-8'); "
+        f"st3, _ = scm.patch_tool_registry(p2); "
+        f"txt2 = p2.read_text(encoding='utf-8'); "
+        f"assert st3 == 'patched' and 'auth.ensure_login' not in txt2 and 'state.profile' not in txt2; "
+        f"print('OK')"
+    )
+    rc_ptr, o_ptr = run([PY_MAIN, "-c", patch_tr_code])
+    check("知网 MCP：自动打补丁兼容 0.2.0/0.2.1 登录防自锁且幂等备份", rc_ptr == 0 and "OK" in o_ptr, o_ptr[-120:] if rc_ptr != 0 else "")
+
+    # 27) 自动打补丁：runtime.py / auth.py 注入桌面 Edge/Chrome 通道回退 + 默认档案初始化
+    patch_ch_code = (
+        f"import json, sys; from pathlib import Path; sys.path.insert(0, r'{SCR}'); "
+        f"import setup_cnki_mcp as scm; "
+        f"pkg = Path(r'{tmp}') / 'fake_pkg' / 'cnki_mcp'; "
+        f"(pkg / 'server').mkdir(parents=True, exist_ok=True); (pkg / 'core').mkdir(parents=True, exist_ok=True); "
+        f"(pkg / 'server' / 'tool_registry.py').write_text('from typing import Any\\nclass S:\\n    def login(self, profile: str | None = None) -> dict[str, Any]:\\n        resolved_profile = auth.require_profile(profile)\\n        return {{\"success\": True, \"profile\": resolved_profile}}\\n', encoding='utf-8'); "
+        f"(pkg / 'core' / 'runtime.py').write_text('class Runtime:\\n    def start(self):\\n        return self._playwright.chromium.launch_persistent_context(user_data_dir=\"x\", headless=False)\\n', encoding='utf-8'); "
+        f"(pkg / 'core' / 'auth.py').write_text('def login():\\n    return p.chromium.launch_persistent_context(user_data_dir=\"x\", headless=False)\\n', encoding='utf-8'); "
+        f"res1 = scm.patch_cnki_mcp_package(pkg); "
+        f"assert res1['runtime'][0] == 'patched' and res1['auth'][0] == 'patched'; "
+        f"assert '_launch_cnki_context(self._playwright.chromium,' in (pkg / 'core' / 'runtime.py').read_text(encoding='utf-8'); "
+        f"assert '_launch_cnki_context(p.chromium,' in (pkg / 'core' / 'auth.py').read_text(encoding='utf-8'); "
+        f"res2 = scm.patch_cnki_mcp_package(pkg); "
+        f"assert res2['runtime'][0] == 'already_patched' and res2['auth'][0] == 'already_patched'; "
+        f"h = Path(r'{tmp}') / 'fake_cnki_home'; "
+        f"pst1, _ = scm.ensure_cnki_default_profile(h); "
+        f"assert pst1 == 'created' and (h / 'profiles' / 'default').is_dir(); "
+        f"assert json.loads((h / 'profiles' / 'config.json').read_text(encoding='utf-8'))['default_profile'] == 'default'; "
+        f"pst2, _ = scm.ensure_cnki_default_profile(h); assert pst2 == 'existing'; "
+        f"print('OK')"
+    )
+    rc_pch, o_pch = run([PY_MAIN, "-c", patch_ch_code])
+    check("知网 MCP：桌面 Edge/Chrome 通道回退补丁与默认档案初始化正常", rc_pch == 0 and "OK" in o_pch, o_pch[-120:] if rc_pch != 0 else "")
+
+    # 28) 客户端 MCP 配置安全合并（保留其他服务、自动 .bak、默认不覆盖已有自定义项）
+    merge_code = (
+        f"import json, sys; from pathlib import Path; sys.path.insert(0, r'{SCR}'); "
+        f"import setup_cnki_mcp as scm; "
+        f"cfg = Path(r'{tmp}') / 'mcp_config.json'; "
+        f"cfg.write_text(json.dumps({{'mcpServers': {{'keep-me': {{'command': 'demo'}}}}}}, ensure_ascii=False), encoding='utf-8'); "
+        f"svrs = scm.build_mcp_servers_config(Path(r'{tmp}') / 'venv', Path(r'{SKILL}'), browser_channel='msedge'); "
+        f"assert svrs['cnki-mcp']['env']['CNKI_BROWSER_CHANNEL'] == 'msedge'; "
+        f"assert svrs['cnki-dl']['env']['CNKI_DL_BROWSER'] == 'msedge'; "
+        f"st1, _ = scm.merge_mcp_config(cfg, svrs, overwrite=False); "
+        f"assert st1 == 'updated' and cfg.with_suffix('.json.bak').is_file(); "
+        f"data = json.loads(cfg.read_text(encoding='utf-8')); "
+        f"assert set(data['mcpServers']) == {{'keep-me', 'cnki-mcp', 'cnki-dl'}}; "
+        f"st2, _ = scm.merge_mcp_config(cfg, svrs, overwrite=False); assert st2 == 'skipped'; "
+        f"st3, _ = scm.merge_mcp_config(cfg, svrs, overwrite=True); assert st3 == 'updated'; "
+        f"print('OK')"
+    )
+    rc_mg, o_mg = run([PY_MAIN, "-c", merge_code])
+    check("知网 MCP：客户端配置安全合并、保留原有服务与防覆盖机制正常", rc_mg == 0 and "OK" in o_mg, o_mg[-120:] if rc_mg != 0 else "")
 
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

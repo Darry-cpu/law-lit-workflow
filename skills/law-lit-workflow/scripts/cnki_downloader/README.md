@@ -11,11 +11,11 @@
 - `download.py` —— 下载器本体（命令行，可直接用）
 - `server.py` —— 把它包成 MCP 服务器的外壳（`download_papers` 工具）
 
-## 前置
+## 前置（推荐一键自动开通）
 
-1. `cnki-mcp` 已在本机 **登录过一次**（登录态存在 `~/.cnki-mcp/profiles/default`），或直接使用 `--browser system` 复用本机日常桌面浏览器登录态。
-2. Python 3.10+，并装 `playwright>=1.40`；**若本机已安装桌面 Microsoft Edge（Windows 自带）或 Google Chrome，可直接跳过 `playwright install chromium`（省去 139 MB 内核下载），下载器会自动复用桌面 Edge/Chrome**。
-3. 仅当本机无可用桌面浏览器时再执行 `python -m playwright install chromium`。
+1. **最简方式（小白推荐）**：直接在技能根目录运行 `python scripts/setup_env.py --install`（或 `python scripts/setup_cnki_mcp.py --install --register-mcp`），会自动在独立隔离环境 `~/.law-lit-workflow/cnki-venv` 中同时装好 `cnki-mcp`（检索）与 `cnki-dl`（下载），自动打好桌面 Edge/Chrome 复用补丁并写入客户端 MCP 配置。之后运行一次 `python scripts/setup_cnki_mcp.py --login` 完成机构登录即可永久直用。
+2. **命令行零依赖切换**：即使当前系统 Python 未安装 `playwright`，只要 `~/.law-lit-workflow/cnki-venv` 已就位，直接用系统 `python download.py ...` 运行时脚本也会自动无缝转交给该独立环境执行。
+3. **免装 139 MB 内核**：若本机已安装桌面 Microsoft Edge（Windows 自带）或 Google Chrome，直接跳过 `playwright install chromium`，下载器与 `cnki-mcp` 会自动复用桌面 Edge/Chrome。
 
 ## 用法（命令行，推荐）
 
