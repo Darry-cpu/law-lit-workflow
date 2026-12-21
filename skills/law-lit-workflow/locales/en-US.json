@@ -1,4 +1,4 @@
 {
   "displayName": "Law Literature & Paper Workflow",
-  "brief": "End-to-end Chinese legal research pipeline: 4-question topic gate, CNKI exact-whitelist search, isolated PDF download, print-page anchoring, evidence mapping, review/doctrinal/empirical drafting, citation check, and native-footnote Word output"
+  "brief": "Beginner-ready Chinese legal research pipeline: one-click env setup, P0 4-question & legal red-team critique gate, CNKI exact-whitelist filter (MCP or browser TXT/CSV export), desktop-browser fallback PDF download, print-page close reading, 6-source evidence mapping, drafting, citation check, and native-footnote Word output"
 }

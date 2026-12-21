@@ -90,34 +90,36 @@ check(
         )
     ),
 )
-check("SKILL.md 渐进式披露体积合规（< 28 KB）", sk_kb < 28.0, f"{sk_kb:.1f} KB")
+check("SKILL.md 渐进式披露体积合规（< 30 KB）", sk_kb < 30.0, f"{sk_kb:.1f} KB")
 
 need_refs = [
+    "topic-redteam-guide.md",
     "journal-whitelist.json",
     "cnki-and-pdf-guide.md",
     "word-and-rendering-guide.md",
     "conflict-resolutions.md",
 ]
 missing_refs = [r for r in need_refs if not (REF / r).is_file()]
-check("4 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
+check("5 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
 
 need_templates = [
+    "topic-redteam-template.md",
     "reading-card-template.md",
     "evidence-map-template.md",
     "handover-template.md",
 ]
 missing_tpls = [r for r in need_templates if not (SKILL_ASSETS / r).is_file()]
-check("3 份可复制模板（assets/）齐备", not missing_tpls, f"缺 {missing_tpls or '无'}")
+check("4 份可复制模板（assets/）齐备", not missing_tpls, f"缺 {missing_tpls or '无'}")
 check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS.is_dir())
 
 need_scripts = [
-    "journal_filter", "cnki_preflight", "mdconvert", "pdfpages",
-    "papercheck", "citecheck", "docxcheck", "md2docx",
-    "fixquotes", "stripbold", "carddigest",
+    "setup_env", "topic_redteam", "journal_filter", "cnki_preflight",
+    "mdconvert", "pdfpages", "papercheck", "citecheck",
+    "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
 found_scripts = {p.stem for p in SCR.glob("*.py")}
 check(
-    "11 个核心脚本随包分发",
+    "13 个核心脚本随包分发",
     set(need_scripts) <= found_scripts,
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
@@ -361,6 +363,83 @@ try:
     )
     rc_pl, o_pl = run([PY_MAIN, "-c", plan_check_code])
     check("回退：cnki_downloader 多桌面浏览器回退链编排正确", rc_pl == 0 and "OK" in o_pl)
+
+    # 20) 一键环境医生 setup_env.py 只读体检
+    rc_env, o_env = run([PY_MAIN, str(SCR / "setup_env.py")])
+    check("环境医生：setup_env.py 只读体检正常运行", rc_env == 0 and "核心运行环境已就绪" in o_env)
+
+    # 21) P0 法学红队：生成骨架 + 合规填写后正向通过
+    rt_ok = tmp / "redteam_ok.md"
+    rc_init, _ = run([PY_MAIN, str(SCR / "topic_redteam.py"), "--init", str(rt_ok), "--title", "测试法学选题", "--type", "规范论文"])
+    rt_ok.write_text(
+        "# P0 法学选题红队纠错批判记录表\n\n"
+        "- **拟定题目**：法官绩效考核的规范边界\n"
+        "- **论文类型**：规范论文\n"
+        "- **生成日期**：2026-12-21\n\n"
+        "## 一、红队攻击清单\n\n"
+        "| 编号 | 攻击维度（R1-R6） | 严重度 | 红队尖锐质疑 | 应对方案 | 处置状态 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| RT-1 | R1 法条时效与过渡条款 | 致命 | 所批评的2011版31项指标体系已由2023—2026年多轮修订精简至11项，原立论靶点过时 | 改以2026年最新11项指标下“文本限缩与实践扩张”悖论为切口 | 已修改选题 |\n"
+        "| RT-2 | R2 法源位阶与效力错认 | 重大 | 是否混淆指导性案例“裁判理由参照”与司法解释普遍适用效力 | 正文严格区分六类法律来源，明确参照与依据界限 | 已纳入大纲回应 |\n"
+        "| RT-3 | R4 最强反对说与相反判例 | 重大 | 实务界主张通过指标体系“管住案、管住人”，单纯批判易被定性为反管理 | 第二章专节辨析界定边界并非反管理，回应高院实务立场 | 已实质反驳 |\n\n"
+        "## 二、研究者终裁\n\n"
+        "- **研究者终裁结论**：同意进入P1\n"
+        "- **终裁意见与微调说明**：已按RT-1更新切入点\n"
+        "- **确认签名 / 日期**：研究者本人 2026-12-21\n",
+        encoding="utf-8",
+    )
+    rc_rt_ok, o_rt_ok = run([PY_MAIN, str(SCR / "topic_redteam.py"), "--check", str(rt_ok)])
+    check("P0 topic_redteam 模板初始化与合规终裁正向通过", rc_init == 0 and rc_rt_ok == 0 and "门控通过" in o_rt_ok)
+
+    # 22) 逆向：红队拦截未处置致命项与 AI 代签终裁
+    rt_bad = tmp / "redteam_bad.md"
+    rt_bad.write_text(
+        rt_ok.read_text(encoding="utf-8")
+        .replace("已修改选题", "待处置")
+        .replace("同意进入P1", "AI自动通过"),
+        encoding="utf-8",
+    )
+    rc_rt_bad, o_rt_bad = run([PY_MAIN, str(SCR / "topic_redteam.py"), "--check", str(rt_bad)])
+    check("逆向：topic_redteam 拦截未处置致命项与 AI 代签终裁", rc_rt_bad != 0 and "致命" in o_rt_bad and "不得由 AI" in o_rt_bad)
+
+    # 23) 逆向：实证论文缺少 R6 数据偏差核查必须拦截
+    rt_emp = tmp / "redteam_emp.md"
+    rt_emp.write_text(rt_ok.read_text(encoding="utf-8").replace("规范论文", "实证论文"), encoding="utf-8")
+    rc_rt_emp, o_rt_emp = run([PY_MAIN, str(SCR / "topic_redteam.py"), "--check", str(rt_emp)])
+    check("逆向：topic_redteam 拦截实证论文缺失 R6 选择偏差核查", rc_rt_emp != 0 and "R6" in o_rt_emp)
+
+    # 24) 免 MCP 小白导入：journal_filter 解析知网网页导出的 RefWorks TXT 与 CSV 并排除硕博论文
+    rw_txt = tmp / "cnki_refworks.txt"
+    rw_txt.write_text(
+        "RT Journal Article\n"
+        "T1 法官绩效考核制度的非司法化困境及其调试\n"
+        "A1 杨铜铜;\n"
+        "JF 法制与社会发展\n"
+        "YR 2022\n\n"
+        "RT Dissertation\n"
+        "T1 某县法院员额法官绩效考核研究\n"
+        "A1 张三;\n"
+        "JF 某财经大学\n"
+        "YR 2024\n",
+        encoding="utf-8",
+    )
+    rw_out = tmp / "rw_kept.json"
+    rc_rw, o_rw = run([PY_MAIN, str(SCR / "journal_filter.py"), "--input", str(rw_txt), "--output", str(rw_out)])
+    csv_in = tmp / "cnki_export.csv"
+    csv_in.write_text(
+        "题名,作者,来源,发表时间,文献类型\n"
+        "审判管理的运行体系和制度逻辑,樊传明,法学研究,2024-09-23,期刊\n"
+        "普通非核心文章,李四,时代法学,2024-05-01,期刊\n",
+        encoding="utf-8",
+    )
+    csv_out = tmp / "csv_kept.json"
+    rc_csv, o_csv = run([PY_MAIN, str(SCR / "journal_filter.py"), "--input", str(csv_in), "--output", str(csv_out)])
+    check(
+        "免 MCP 兼容：journal_filter 原生解析知网网页 RefWorks TXT 与 CSV",
+        rc_rw == 0 and rc_csv == 0
+        and "入选候选 1 条，排除 1 条" in o_rw
+        and "入选候选 1 条，排除 1 条" in o_csv,
+    )
 
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

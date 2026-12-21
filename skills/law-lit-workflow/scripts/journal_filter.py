@@ -12,13 +12,17 @@
     # 1) 单刊或多刊查询
     python journal_filter.py --check "法学" "时代法学" "法律科学(西北政法大学学报)" "政法论丛"
 
-    # 2) 过滤 cnki-mcp 导出的 JSON 结果文件（含 journal/source/title/type 等字段）
+    # 2) 过滤 cnki-mcp 导出的 JSON 或知网网页导出的 RefWorks/GB-T 7714(.txt) / CSV(.csv)
     python journal_filter.py --input raw_results.json --output filtered.json --markdown table.md
+    python journal_filter.py --input cnki_refworks.txt --markdown table.md
+    python journal_filter.py --input cnki_export.csv --markdown table.md
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
+import io
 import json
 import pathlib
 import re
@@ -96,7 +100,7 @@ def is_excluded_doc(item: dict, wl: dict) -> tuple[bool, str]:
 
     if any(k in doc_type for k in bad_words):
         return True, f"文献类型排除({doc_type})"
-    if re.search(r"硕|博|学位论文|报纸|会议", doc_type):
+    if re.search(r"硕|博|学位论文|报纸|会议|dissertation|thesis|newspaper|conference", doc_type, re.I):
         return True, f"文献类型排除({doc_type})"
     if re.search(r"大学$|研究院$|党校$|报$", source) and "学报" not in source and "评论" not in source:
         if source.endswith("报"):
@@ -112,12 +116,149 @@ def rolling_five_year_window(today: datetime.date | None = None) -> tuple[int, i
     return cur - 5, cur
 
 
+def _parse_refworks_txt(raw_text: str) -> list[dict]:
+    """解析知网网页导出的 RefWorks 格式（RT/T1/A1/JF/YR/OP/LK 等字段）。"""
+    items: list[dict] = []
+    cur: dict = {}
+
+    def flush() -> None:
+        nonlocal cur
+        if cur.get("title"):
+            items.append(cur)
+        cur = {}
+
+    for line in raw_text.splitlines():
+        s = line.strip()
+        if not s:
+            flush()
+            continue
+        m = re.match(r"^([A-Z0-9]{2})\s+(.*)$", s)
+        if not m:
+            continue
+        tag, val = m.group(1), m.group(2).strip()
+        if tag == "RT":
+            if cur:
+                flush()
+            cur["document_type"] = val
+        elif tag in ("T1", "TI"):
+            cur["title"] = val
+        elif tag in ("A1", "AU"):
+            authors = cur.setdefault("authors", [])
+            for part in re.split(r"[;；、,，]", val):
+                if part.strip():
+                    authors.append(part.strip())
+        elif tag in ("JF", "JO", "T2"):
+            cur["journal"] = val
+        elif tag in ("YR", "PY"):
+            cur["year"] = val[:4]
+        elif tag in ("LK", "UR"):
+            cur["url"] = val
+    flush()
+    return items
+
+
+def _parse_gbt7714_txt(raw_text: str) -> list[dict]:
+    """解析知网网页导出的 GB/T 7714 参考文献纯文本行。"""
+    type_map = {"J": "期刊", "D": "学位论文", "N": "报纸", "C": "会议论文", "M": "专著"}
+    items: list[dict] = []
+    pat = re.compile(
+        r"^(?:\[\d+\]\s*)?(?P<authors>[^.。]+?)[.。]\s*"
+        r"(?P<title>.+?)\s*\[(?P<dtype>[A-Z]+)(?:/[A-Z]+)?\][.。]\s*"
+        r"(?P<journal>[^,，.。]+?)[,，]\s*(?P<year>\d{4})"
+    )
+    for line in raw_text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = pat.match(s)
+        if not m:
+            continue
+        dtype_code = m.group("dtype").upper()
+        authors = [a.strip() for a in re.split(r"[,，、;；]", m.group("authors")) if a.strip()]
+        items.append(
+            {
+                "title": m.group("title").strip(),
+                "authors": authors,
+                "journal": m.group("journal").strip(),
+                "year": m.group("year"),
+                "document_type": type_map.get(dtype_code, dtype_code),
+                "url": "",
+            }
+        )
+    return items
+
+
+def _parse_delimited_table(raw_text: str, delimiter: str) -> list[dict]:
+    """解析知网导出的 CSV / TSV 表格（自动识别常见中文/英文列名）。"""
+    reader = csv.DictReader(io.StringIO(raw_text), delimiter=delimiter)
+    items: list[dict] = []
+    for row in reader:
+        norm_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+
+        def pick(*keys: str) -> str:
+            for k in keys:
+                if norm_row.get(k.lower()):
+                    return norm_row[k.lower()]
+            return ""
+
+        title = pick("title", "题名", "篇名", "标题")
+        if not title:
+            continue
+        author_raw = pick("author", "authors", "作者", "第一作者")
+        authors = [a.strip() for a in re.split(r"[;；、,，]", author_raw) if a.strip()]
+        journal = pick("journal", "source", "publicationtitle", "来源", "期刊", "文献来源")
+        date_val = pick("year", "date", "发表时间", "年份", "出版年", "年")
+        m_yr = re.search(r"(19|20)\d{2}", date_val)
+        year = m_yr.group(0) if m_yr else date_val[:4]
+        dtype = pick("document_type", "type", "db", "文献类型", "来源库", "数据库")
+        url = pick("url", "link", "链接", "网址")
+        items.append(
+            {
+                "title": title,
+                "authors": authors,
+                "journal": journal,
+                "year": year,
+                "document_type": dtype,
+                "url": url,
+            }
+        )
+    return items
+
+
+def load_input_items(path: pathlib.Path) -> list[dict]:
+    """自动识别 JSON / CSV / TSV / 知网 RefWorks 或 GB/T 7714 导出的 TXT 文献列表。"""
+    raw_text = path.read_text(encoding="utf-8-sig")
+    suffix = path.suffix.lower()
+
+    if suffix == ".json":
+        raw_data = json.loads(raw_text)
+        return raw_data if isinstance(raw_data, list) else (raw_data.get("results") or raw_data.get("items") or [])
+    if suffix == ".csv":
+        return _parse_delimited_table(raw_text, ",")
+    if suffix == ".tsv":
+        return _parse_delimited_table(raw_text, "\t")
+
+    # .txt 或其他扩展名：依次尝试 JSON → RefWorks → GB/T 7714 → 制表符表格
+    stripped = raw_text.lstrip()
+    if stripped.startswith(("[", "{")):
+        raw_data = json.loads(raw_text)
+        return raw_data if isinstance(raw_data, list) else (raw_data.get("results") or raw_data.get("items") or [])
+    if re.search(r"(?m)^(?:RT|T1)\s+", raw_text):
+        return _parse_refworks_txt(raw_text)
+    gbt = _parse_gbt7714_txt(raw_text)
+    if gbt:
+        return gbt
+    if "\t" in raw_text:
+        return _parse_delimited_table(raw_text, "\t")
+    return []
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="法学核心期刊白名单精确匹配与检索过滤")
     ap.add_argument("--whitelist", default=str(DEFAULT_WHITELIST), help="白名单 JSON 路径")
     ap.add_argument("--check", nargs="*", help="直接测试一个或多个刊名是否命中白名单")
     ap.add_argument("--years", action="store_true", help="输出按当前系统年份滚动计算的五年窗口（year_from, year_to）")
-    ap.add_argument("--input", help="待过滤的检索结果 JSON 文件（列表或含 results/items 字段的对象）")
+    ap.add_argument("--input", help="待过滤的文献文件（支持 cnki-mcp JSON、知网网页导出的 RefWorks/GB-T 7714 TXT 及 CSV/TSV）")
     ap.add_argument("--output", help="过滤后保留条目的 JSON 输出路径")
     ap.add_argument("--markdown", help="可选：同时导出供 plan/literature-search.md 使用的候选 Markdown 表格")
     ap.add_argument("--allow-non-whitelist", action="store_true", help="P1 第三轮放宽模式：仅排除学位/报纸/会议，不强制白名单")
@@ -152,8 +293,7 @@ def main() -> int:
         )
         return 0
 
-    raw_data = json.loads(pathlib.Path(a.input).read_text(encoding="utf-8"))
-    items = raw_data if isinstance(raw_data, list) else (raw_data.get("results") or raw_data.get("items") or [])
+    items = load_input_items(pathlib.Path(a.input))
 
     kept = []
     rejected = []

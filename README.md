@@ -1,27 +1,66 @@
 ﻿# law-lit-workflow
 
-法学文献与论文**选题四问门控 → 知网核心期刊精确白名单检索 → 独立子目录 PDF 下载 → 转 MD → 印刷页码锚点 → 单篇精读 → 多文档综合 → 证据映射 → 三线写作（综述 / 规范论文 / 实证论文）→ 法学引注规范化 → 原生页下注 Word → 去 AI 味另存＋版式清理 → 机械与渲染校验**的端到端工作流 Skill。
+法学文献与论文**一键环境体检 → P0 选题四问与法学红队纠错批判 → 知网核心期刊精确白名单检索（支持 cnki-mcp 自动检索或免 MCP 网页导出 TXT/CSV）→ 多桌面浏览器回退 PDF 下载 → 转 MD → 印刷页码锚点 → 单篇精读 → 多文档综合 → 六类法源证据映射 → 三线写作（综述 / 规范论文 / 实证论文）→ 法学引注规范化 → 原生页下注 Word → 去 AI 味另存＋版式清理 → 机械与渲染验收**的端到端工作流 Skill。
 
-兼容 Antigravity、MiMo Desktop / MiMoCode、Claude Code、Cursor 等所有支持 `SKILL.md` 渐进式披露规范的 AI 编程与学术助手宿主。
+兼容 Antigravity、WorkBuddy、MiMo Desktop / MiMoCode、Claude Code、Cursor 等所有支持 `SKILL.md` 规范的 AI 助手，**任何新电脑无需配置 MCP 即可开箱即用**。
+
+---
+
+## 小白 3 分钟零基础开跑指南（新电脑推荐）
+
+> **完全不需要提前装 `uv`、`cnki-mcp` 或下载 139 MB Playwright 浏览器内核**！跟着下面 3 步就能直接开始写法学论文：
+
+### 第 1 步：把整个 `skills/law-lit-workflow` 文件夹复制到你的 AI 助手技能目录
+
+```bash
+# 通用 .agents / Antigravity
+cp -r skills/law-lit-workflow ~/.agents/skills/
+
+# WorkBuddy 用户
+cp -r skills/law-lit-workflow ~/.workbuddy/skills/
+
+# MiMoCode 用户
+cp -r skills/law-lit-workflow ~/.config/mimocode/skills/
+```
+
+### 第 2 步：运行一键环境医生与安装器（要求 Python >= 3.10）
+
+```bash
+python <技能目录>/scripts/setup_env.py --install
+```
+
+这一条命令会自动完成 4 件事：
+1. 检查 Python 版本（`>= 3.10`）；
+2. 自动安装全部必选核心依赖（`pypdf`、`python-docx`、`lxml`、`markitdown[pdf]`）与推荐看图库（`pypdfium2`）；
+3. 自动检测本机桌面 Edge / Chrome 与 Office 转换器（**Windows 自带 Edge 时自动跳过 139 MB 浏览器内核下载**）；
+4. 自动跑完 **36 项离线自检套件**，看到 **`结果：通过 36 / 失败 0 / 跳过 0（共 36）`** 即大功告成！
+
+### 第 3 步：直接开始对话写论文
+
+在 AI 助手中说：`用 law-lit-workflow 帮我以“×××”为主题写一篇 8000 字法学论文`。
+- **新电脑未装 `cnki-mcp`（免配置标准模式）**：P0 选题与红队门控通过后，你在普通浏览器打开知网搜完勾选文献 → 点「导出与分析 → 导出参考文献（RefWorks/TXT 或 CSV）」→ 把导出的文件发给 AI，脚本 `journal_filter.py` 一键完成 73 刊三体系白名单精确过滤；随后把下载的 PDF 放进任务文件夹，P3–P9.5 全部全自动跑完！
+- **已装 `cnki-mcp` / `cnki-dl`（全自动进阶模式）**：P1 检索与 P2 下载自动串联执行，遇知网风控自动切换桌面 Edge/Chrome 或转交日常浏览器打开。
 
 ---
 
 ## 核心特性
 
-1. **三体系法学核心期刊精确白名单（73 刊并集 + 确定性过滤脚本）**
-   - 内置 `references/journal-whitelist.json`（完整收录 CLSCI 32 刊、CSSCI 含扩展版与法学集刊 66 刊、北大核心 37 刊，并集 73 刊）与 `scripts/journal_filter.py`。
-   - **规范化精确集合匹配**：自动剥离书名号、卷期后缀并映射《法律科学(西北政法大学学报)》《法治与社会发展》等副名/别名，**彻底消除「子串包含匹配」导致《时代法学》等普通刊物误中《法学》的漏洞**；自动剔除硕博学位论文、报纸与会议论文；滚动计算近五年窗口（`当前年-5` 至 `当前年`）；命中不足 8 篇自动逐级放宽。
-2. **渐进式披露（Progressive Disclosure）模块化架构**
-   - 主控 `SKILL.md` 精简至 **< 25 KB**（完整覆盖 P0–P9.5 全部阶段与 5 道硬门控），将重型排障手册、Word/WPS 渲染细则、期刊白名单数据与 11 条多技能冲突裁决拆分至 `references/` 按需加载，大幅节省精读与写作上下文窗口。
-3. **印刷页码锚点与 OOXML 原生页下注闭环**
-   - `scripts/pdfpages.py` 将 PDF 物理页精确映射为期刊印刷页（`<!-- ===== 印刷页 N ===== -->`），页数失配默认返回非零退出码强制人工核查首末页，且仅剥离页首/页尾页码、保留页中实证表格数字。
-   - `scripts/md2docx.py` 原生注入 `word/footnotes.xml` 四要件生成真页下注 Word 文档，原生支持四级标题、仿宋法条块引用（`> `）、学术三线表及黑体防伪粗体（`bold=False` + 纯黑 `RGBColor(0,0,0)`）。
-4. **真拦截级机械门控（非零退出码硬把关）**
-   - `scripts/papercheck.py`：P9.5 门控命令显式传入 `--min-chars 2000`（长篇按目标字数上调），硬性拦截正文字数过短、摘要字数越界（期刊 300～400 / 学位 `--thesis` 300～500）、摘要零自我指称禁语（「本文/笔者/本研究」等）、关键词数量（3～5 个）与摘要溯源、结论分点罗列、结论与摘要/正文连续雷同、观点宣告式第一人称超限、纯客套语及脚注断号。
-   - `scripts/citecheck.py`：**A–H 项硬拦截**（支持 `--style` 期刊体例覆盖，按「作者＋篇名/书名」归一化防同作者同刊不同篇误合并，精准识别直引与「参见」、中圆点外籍学者国籍、短横线页码与集刊信息）；**第 I 项（完全重复脚注）明确为人工确认项，不计入硬拦截退出码**。
-   - `scripts/docxcheck.py`：同时核验 `footnotes.xml` 四要件与 ID 集合一致性（**不允许 0 条目对 0 引用假通过**）、**正文违规加粗统计**、**标题非黑色（主题蓝）报警**及 Markdown 字面符号泄露。
-5. **30 项正反向全覆盖离线自检**
-   - `tests/skilltest.py` 包含 9 项安装完整性与正反双斜杠零硬编码盘符检查、2 项运行时探测、10 项正向端到端冒烟与 **9 项逆向/回归/安全测试**（含漏摘要、同作者同刊不同篇、脚注 ID 失配、0 脚注防假通过、下载器官方域名白名单）。
+1. **P0 选题四问立论 ＋ 法学专属红队纠错批判（融合不重复打卡）**
+   - 先用「选题四问」（真实存在／尚未解决／有研究价值／现在能完成）完成正向立项；再用 `scripts/topic_redteam.py` 与 `references/topic-redteam-guide.md` 扮演顶刊匿名审稿人，围绕 **R1–R6 六大法学致命盲区**（法条时效与过渡条款、法源位阶错认、伪教义学政策倡议、最强反对说与相反权威判例、概念与比较法排异、实证选择偏差）发起具体、有据的反向证伪。
+   - **防空壳硬校验**：未填满 3 条具象攻击、留有占位词、存在未处置「致命」项、实证论文缺 R6 核查，或「研究者终裁」由 AI 代填，一律返回非零退出码阻断进入 P1。
+2. **六类独立法律来源与适用时点审计（法学专业规范）**
+   - 严格区分六类法律来源及其效力：**法律及行政法规**（宪法统领）、**司法解释**、**指导性案例**（独立于司法解释，注明「裁判理由参照」）、**人民法院案例库入库参考案例**、**其他裁判文书**、**学术文献**。
+   - 法条按**争议/行为发生时点适用版本**及修订前后**过渡条款**核对；日常经元典/北大法宝记录效力状态与版本日期，**直接决定核心结论的关键条文提醒人工对照国家法律法规数据库（`flk.npc.gov.cn`）原文**；指导性案例与入库参考案例案号以北大法宝/元典为准并注明来源数据库。
+3. **三体系法学核心期刊精确白名单（73 刊并集 + 支持网页 TXT/CSV 直导）**
+   - 内置 `references/journal-whitelist.json`（CLSCI 32 刊 / CSSCI 含扩展版与集刊 66 刊 / 北大核心 37 刊，并集 73 刊）与 `scripts/journal_filter.py`。
+   - 执行去书名号、卷期后缀剥离与别名映射后的**精确集合匹配**（杜绝子串包含匹配导致《时代法学》误中《法学》），原生兼容 `cnki-mcp` JSON、知网网页导出的 RefWorks/GB/T 7714 `.txt` 与 `.csv`/`.tsv`，自动剔除硕博论文/报纸/会议。
+4. **不锁死 Playwright 内置浏览器，遇风控自动回退桌面浏览器**
+   - `scripts/cnki_downloader/download.py` 强制校验知网官方域名白名单（`kns.cnki.net` 及 `*.cnki.net`），动态探测本机桌面 Edge/Chrome/Firefox，遇安全验证或频控自动分级切换桌面浏览器，必要时调用日常桌面浏览器直开接管。
+5. **真拦截级机械门控 ＋ 36 项正反向离线自检**
+   - `scripts/papercheck.py`（P9.5 默认带 `--min-chars 2000`）：硬拦截正文字数过短、摘要越界与零自我指称禁语、关键词 3–5 个及溯源、结论分点或大段雷同、第一人称超限、客套语与脚注断号。
+   - `scripts/citecheck.py`：**A–H 项硬拦截**（支持 `--style` 期刊体例覆盖，按「作者＋篇名/书名」归一化防同作者同刊不同篇误合并）；**第 I 项（完全重复脚注）明确为人工确认项，不计入硬拦截退出码**。
+   - `scripts/docxcheck.py`：核验 `footnotes.xml` 四要件与 ID 集合严丝合缝（**不允许 0 条目对 0 引用假通过**）、正文 0 违规加粗、标题纯黑无主题蓝及 0 Markdown 字面符号泄露。
+   - `tests/skilltest.py`：**36 项全绿离线自检**，涵盖安装与正反双斜杠零盘符扫描、一键环境医生、P0 红队正反向拦截、知网 TXT/CSV 解析、下载器域名白名单与浏览器回退链、正向冒烟及 9 项逆向门控测试。
 
 ---
 
@@ -30,132 +69,99 @@
 ```text
 skills/law-lit-workflow/
 ├── SKILL.md                             # 主控编排流程（P0–P9.5 + 5 道硬门控 + 六类法源规范）
-├── assets/                              # 可直接复制的标准化文档模板
+├── assets/                              # 4 份可直接复制的标准化文档模板
+│   ├── topic-redteam-template.md        # P0 法学选题红队批判记录表模板
 │   ├── reading-card-template.md         # P4 精读卡 0–8 九节标准模板
 │   ├── evidence-map-template.md         # P6 六类法律来源与三态证据映射表模板
 │   └── handover-template.md             # 跨会话断点续作 HANDOVER 标准模板
 ├── locales/                             # 中英文展示元数据
 │   ├── zh-CN.json
 │   └── en-US.json
-├── references/                          # 按需加载专题指南与数据表
+├── references/                          # 5 份按需加载专题指南与数据表
+│   ├── topic-redteam-guide.md           # P0 六大法学红队攻击维度、严重度分级与终裁铁律
 │   ├── journal-whitelist.json           # 73 刊三体系法学核心期刊白名单与别名表
 │   ├── cnki-and-pdf-guide.md            # 知网登录探路、多实例锁排障、P1→P2 释放协议与 PDF 隔离规则
 │   ├── word-and-rendering-guide.md      # 原生页下注、PDF 渲染看图验收、PS 编码与特殊尾注附录
 │   └── conflict-resolutions.md          # 11 条多技能冲突终局裁决 + 外部技能缺失平滑降级表
-├── scripts/                             # 11 个确定性核心脚本 + 1 个可选下载组件
-│   ├── journal_filter.py                # P1 白名单精确过滤与滚动年份计算
+├── scripts/                             # 13 个确定性核心脚本 + 1 个可选下载组件
+│   ├── setup_env.py                     # 新电脑小白一键环境医生与自动安装引导器
+│   ├── topic_redteam.py                 # P0 法学红队批判表初始化与防空壳硬校验
+│   ├── journal_filter.py                # P1 白名单精确过滤（支持 JSON / RefWorks TXT / GB-T 7714 TXT / CSV）
 │   ├── cnki_preflight.py                # P1/P2 知网服务链、档案单例锁与补丁状态体检/清理
 │   ├── mdconvert.py                     # P3 文档批量转 UTF-8 Markdown
-│   ├── pdfpages.py                      # P3.5 PDF 物理页→印刷页锚点映射
+│   ├── pdfpages.py                      # P3.5 PDF 物理页→印刷页锚点映射（含 --auto-start 倒序校正）
 │   ├── carddigest.py                    # P4/P5 精读卡章节抽检
-│   ├── citecheck.py                     # P8/P9.5 法学引注体例九项核查
-│   ├── md2docx.py                       # P9 原生页下注 + 三线表 + 块引用 Word 生成
+│   ├── citecheck.py                     # P8/P9.5 法学引注体例核查（A–H 硬拦，I 人工确认）
+│   ├── md2docx.py                       # P9 原生页下注 + 三线表 + 仿宋法条块引用 Word 生成
 │   ├── stripbold.py                     # P9.4 正文去加粗（兼容并规范化摘要/关键词标签）
 │   ├── fixquotes.py                     # P9/P9.4 半角双引号成对转中文弯引号（跳过代码与注释）
-│   ├── docxcheck.py                     # P9.5 Word 四要件、违规加粗、标题颜色与符号残留核查
-│   ├── papercheck.py                    # P9.5 摘要/禁语/关键词/结论规范/脚注闭环硬指标核查
-│   └── cnki_downloader/                 # P2 可选知网 PDF 批量下载器（CLI + FastMCP 外壳）
+│   ├── docxcheck.py                     # P9.5 Word 四要件（禁 0 脚注假通过）、违规加粗与标题颜色核查
+│   ├── papercheck.py                    # P9.5 正文字数/摘要/禁语/关键词/结论/脚注硬指标核查
+│   └── cnki_downloader/                 # P2 可选知网批量下载器（支持桌面 Edge/Chrome 风控回退）
 └── tests/
-    ├── skilltest.py                     # 24 项正反向离线自检套件
+    ├── skilltest.py                     # 36 项正反向离线自检套件
     └── assets/                          # 自包含样例 PDF、合规样例论文与精读卡
 ```
 
 ---
 
-## 流程总览（P0–P9.5）
+## 完整环境与依赖清单
 
-| 阶段 | 执行者 / 脚本 | 关键产出物 |
-|---|---|---|
-| **P0 选题确认** | `brainstorming-research` ＋ `humanities-thesis` ＋ 选题四问硬门槛 | `plan/project-overview.md`、`plan/outline.md`、`plan/progress.md` |
-| **P1 知网检索** | `cnki-mcp` ＋ `scripts/journal_filter.py` | `plan/literature-search.md`（检索日志＋候选表，等用户确认） |
-| **P2 全文下载** | `cnki-mcp` `logout` → `cnki-dl` / `scripts/cnki_downloader/download.py` | `%USERPROFILE%\Downloads\知网文献\<日期_主题>\*.pdf`；`plan/sources.md` |
-| **P3 转 Markdown** | `scripts/mdconvert.py` | `reading/D编号_短题名.md` |
-| **P3.5 页码锚点** | `scripts/pdfpages.py` | **`reading/paged/D编号_*.md`（精读与引注唯一主源）** |
-| **P4 单篇精读** | `paper-reading`（法学 9 维适配，规模化并行子代理 + 原文回检） | `reading/cards/D编号_精读卡.md` |
-| **P5 综合归纳** | `multi-document-summarization` | `synthesis/综合摘要.md`、`synthesis/evidence-rows-G*.md` |
-| **P6 证据映射** | `literature-review`（`【有据】/【推演】/【争议】` 三态硬门控） | `plan/evidence-map.md` |
-| **P7 三线写作** | 线 A 综述 / 线 B 规范论文 / 线 C 实证论文 ＋ 七条通用约束 | 初稿 `.md` |
-| **P8 引注规范化** | `csl-citation` ＋ `scripts/citecheck.py` | 引注定稿 `.md` |
-| **P9 产出 Word** | `scripts/fixquotes.py` ＋ `scripts/md2docx.py` | `output/×××.docx` |
-| **P9.4 去 AI 味＋清理** | `legal-paper-framework-humanizer-zh` ＋ `scripts/stripbold.py` ＋ `md2docx.py` | **另存** `output/×××_去AI味版.md` / `.docx` ＋ 三栏报告 |
-| **P9.5 交付校验** | `papercheck.py` / `citecheck.py` / `docxcheck.py` ＋ **PDF 渲染看图** ＋ 结构五查 | 全部校验通过记录 |
-
----
-
-## 安装与环境准备
-
-### 1. 运行环境与依赖清单
-
-- **Python 版本要求**：**`Python >= 3.10`**（内置脚本全面使用 PEP 604 `X | None` 类型注解语法）。
+- **Python 版本要求**：**`Python >= 3.10`**（脚本使用 PEP 604 `X | None` 语法）。
 
 | 组件 / 包名 | 最低版本 | 必选 / 可选 | 用途说明 |
 |---|---|---|---|
-| `Python` | `>= 3.10` | **必选** | 运行全部 11 个核心脚本与自检套件 |
+| `Python` | `>= 3.10` | **必选** | 运行全部 13 个核心脚本与 36 项自检 |
 | `pypdf` | `>= 4.0` | **必选** | P3.5 `pdfpages.py` 印刷页码锚点切分与倒序页码自动校正 |
 | `python-docx` | `>= 1.1` | **必选** | P9 `md2docx.py` Word 生成与 P9.5 `docxcheck.py` 版式核验 |
 | `lxml` | `>= 4.9` | **必选** | `python-docx` 底层 OOXML 节点与三线表操作 |
-| `markitdown[pdf]` | `>= 0.1.0` | **必选** | P3 `mdconvert.py` 文档转 Markdown（**必须带 `[pdf]` extras**，转换 PDF 依赖 `pdfminer`） |
+| `markitdown[pdf]` | `>= 0.1.0` | **必选** | P3 `mdconvert.py` 文档转 Markdown（**必须带 `[pdf]` extras**，转 PDF 依赖 `pdfminer`） |
 | `pypdfium2` | `>= 4.0` | 可选（推荐） | P9.5 将导出的 PDF 逐页渲染为 PNG 供多模态看图验收 |
-| `playwright` | `>= 1.40` | 可选 | P2 随附 `scripts/cnki_downloader/` 批量下载知网 PDF（另需 `playwright install chromium`） |
-| `cnki-mcp`（MCP 服务器） | — | 可选 | P1 知网核心期刊机构权限检索；未装时可手工检索后走 `journal_filter.py` |
+| `playwright` | `>= 1.40` | 可选 | P2 随附下载器自动点击下载（**有桌面 Edge/Chrome 时无需运行 `playwright install chromium`，省 139 MB**） |
+| `cnki-mcp`（MCP 服务器） | — | 可选 | P1 全自动知网机构检索；**未安装时走浏览器导出 TXT/CSV + `journal_filter.py` 无缝降级** |
 | `cnki-dl`（MCP 服务器） | — | 可选 | P2 对话内单篇补漏下载（可用随附 `scripts/cnki_downloader/server.py` 启动） |
 
 ```bash
-# 安装必选核心依赖（注意 markitdown[pdf] 须带引号与 [pdf] extras）
-python -m pip install "pypdf>=4.0" "python-docx>=1.1" "lxml>=4.9" "markitdown[pdf]>=0.1.0"
+# 推荐：直接运行一键安装器（自动安装必选 + 推荐依赖并跑 36 项自检）
+python <技能目录>/scripts/setup_env.py --install
 
-# 按需安装可选依赖（PDF 渲染看图 / 随附知网批量下载器）
-python -m pip install "pypdfium2>=4.0" "playwright>=1.40"
-python -m playwright install chromium
+# 如需手工 pip 安装：
+python -m pip install "pypdf>=4.0" "python-docx>=1.1" "lxml>=4.9" "markitdown[pdf]>=0.1.0" "pypdfium2>=4.0"
+
+# 可选：仅当需要自动批量下载器时再装 playwright（Windows 有 Edge 无需再执行 playwright install chromium）
+python -m pip install "playwright>=1.40"
 ```
 
-### 2. 复制整个技能文件夹
+单独运行离线自检：
 
 ```bash
-# Antigravity / 通用 .agents 目录
-cp -r skills/law-lit-workflow ~/.agents/skills/
-
-# 或 MiMoCode 全局目录
-cp -r skills/law-lit-workflow ~/.config/mimocode/skills/
+python <技能目录>/tests/skilltest.py
 ```
 
-### 3. 运行离线自检（必做）
-
-```bash
-python ~/.agents/skills/law-lit-workflow/tests/skilltest.py
-```
-
-预期输出：`结果：通过 31 / 失败 0 / 跳过 0（共 31）`。
+预期输出：`结果：通过 36 / 失败 0 / 跳过 0（共 36）`。
 
 ---
 
 ## 更新记录
 
+### 2026-12-21 小白零门槛开箱体验与法学红队批判（v2.4）
+
+- **新增小白一键环境医生与安装器（`scripts/setup_env.py`）**：自动校验 `Python >= 3.10`、一键安装必选核心库与 `pypdfium2`、自动探测桌面 Edge/Chrome（明确跳过 139 MB Playwright Chromium 下载）、检测 Office 转换器与 `cnki-mcp`（未装时不报错，直接提示免配置开跑路径），并自动拉起 36 项自检验收。
+- **正式补齐法学专属「P0 选题红队纠错批判」三件套**：新增 `references/topic-redteam-guide.md`、`assets/topic-redteam-template.md` 与 `scripts/topic_redteam.py`，与 P0「选题四问正向立论」明确分工不重复打卡，聚焦 **R1–R6 六大法学致命盲区**（法条时效与过渡条款、法源位阶错认、伪教义学政策倡议、最强反对说与相反权威判例、概念与比较法排异、实证选择偏差）；脚本硬拦截空壳打卡、未处置「致命」项、实证缺 R6 及 AI 代签研究者终裁。
+- **彻底打通无 MCP 电脑的 P1 检索通路**：`scripts/journal_filter.py` 在保持原有 73 刊精确白名单逻辑不变的前提下，新增对知网网页导出文件（RefWorks `.txt`、GB/T 7714 `.txt`、`.csv`/`.tsv`）的原生解析与自动排除硕博/报纸/会议，没装 `uv` 和 `cnki-mcp` 的电脑也能零门槛跑完全流程。
+- **文档与测试全面对齐**：彻底清理 README 历史残留的自检项数不一致（全篇统一为 **36 项**），顶部新增「小白 3 分钟零基础开跑指南」，明确 Windows 自带 Edge 免装 Playwright 内核；`tests/skilltest.py` 扩充至 **36 项全绿**。
+
 ### 2026-12-11 知网下载器解绑内置浏览器与风控桌面回退（v2.3）
 
-- **不锁死 Playwright 内置 Chromium**：`scripts/cnki_downloader/download.py` 新增 `detect_desktop_browsers()` 与 `build_browser_plan()`，自动探测本机已安装的桌面浏览器（Microsoft Edge、Google Chrome、Firefox 及 `--browser-exe` 自定义路径），支持 `--browser auto|msedge|chrome|playwright|system` 与环境变量 `CNKI_DL_BROWSER`，即使未装 Playwright 内置浏览器也可直接调用桌面现有浏览器。
-- **风控分级自动回退**：识别知网安全验证、验证码、滑块、频控或下载受限（`RiskControlError`）后，自动依次切换其他已安装桌面浏览器通道（`msedge` / `chrome`）重试；若所有自动通道仍受风控，传入 `--open-in-desktop`（MCP `server.py` 默认开启 `open_in_desktop_on_block=True`）将直接调用桌面现有浏览器打开失败链接，复用用户日常机构登录态人工完成验证与下载。
-- **自检扩充至 31 项**：`tests/skilltest.py` 新增多浏览器回退链规划单测，验证在无 Playwright 内置浏览器或指定 `msedge`/`auto` 时正确编排桌面浏览器回退顺序。
+- **不锁死 Playwright 内置 Chromium**：`scripts/cnki_downloader/download.py` 动态探测本机桌面 Edge/Chrome/Firefox，支持 `--browser auto|msedge|chrome|playwright|system` 与 `--browser-exe`，遇知网风控自动分级切换桌面浏览器，必要时调用日常桌面浏览器直开接管。
 
 ### 2026-12-11 法源专业规范、脚本回归与模板补齐（v2.2）
 
-- **法律来源六分类规范重构**：彻底修正 `SKILL.md` 原将“两高指导性案例”归入司法解释的法律专业错误，拆分为六类独立来源——**法律及行政法规、司法解释、指导性案例（注明“裁判理由参照”）、人民法院案例库入库参考案例、其他裁判文书、学术文献**，逐类标明效力与适用规则，并同步更新 P1、P6、P9.5 对应步骤与字段。
-- **法条适用时点与案例来源库核查规则**：将法条核对改为**按争议/行为发生时点适用的法律版本核对**并注意修订前后过渡条款；日常核对用元典/北大法宝须记录效力状态与版本日期，对直接决定结论的关键条文提醒人工到**国家法律法规数据库（`flk.npc.gov.cn`）**对照原文；指导性案例与入库参考案例案号以北大法宝/元典收录为准并注明来源数据库。
-- **自检脚本与门控口径补齐**：P9.5 `papercheck.py` 门控命令显式加入 `--min-chars 2000`；`docxcheck.py` 禁止 0 条目对 0 引用的假通过；`citecheck.py`、P9.5 表与 README 统一明确 A–H 项硬拦截、第 I 项（完全重复脚注）为人工确认项；`skilltest.py` 盘符检查升级为同时匹配正反斜杠 `[A-Za-z]:[/\\]`，并补齐漏摘要、同作者同刊不同篇防误合并、脚注 ID 不对应、0 脚注防假通过与下载器域名白名单测试（共 30 项全绿）。
-- **依赖清单、下载器安全与可复制模板**：明确 `Python >= 3.10`、`markitdown[pdf] >= 0.1.0` 及各必选/可选依赖（含 `cnki-mcp`、`cnki-dl`）最低版本；`cnki_downloader/download.py` 增加知网官方域名白名单校验（`kns.cnki.net` 及 `*.cnki.net`）；新增 `assets/` 目录沉淀 P4 精读卡、P6 证据映射表与 HANDOVER 三份可复制模板。
+- 拆分六类独立法律来源（将指导性案例独立于司法解释并注明「裁判理由参照」），法条核对改为按争议/行为发生时点适用版本＋过渡条款＋关键条文对照 `flk.npc.gov.cn`；P9.5 `papercheck.py` 门控显式带 `--min-chars 2000`；`docxcheck.py` 拦截 0 脚注假通过；`citecheck.py` 统一 A–H 硬拦 / I 人工确认口径；下载器增加知网官方域名白名单；新增 `assets/` 标准模板目录。
 
-### 2026-12-11 架构与质量全面升级（v2.0）
+### 2026-12-11 架构与质量全面升级（v2.0 / v2.1）
 
-- **修复主分支自检失败与跨平台硬编码**：清除 `cnki_preflight.py`、`cnki_downloader/download.py`、`server.py` 中残留的盘符硬编码路径；`skilltest.py` 升级为 `rglob("*.py")` 递归扫描并扩充至 **24 项正反向全覆盖自检**（新增 4 项逆向违规拦截断言），`validate_skill.py` 达成 **0 错误 0 警告**。
-- **修复 P1 期刊白名单重大匹配漏洞并扩充至 73 刊**：新增 `references/journal-whitelist.json` 与 `scripts/journal_filter.py`，废除会导致《时代法学》误中《法学》的「子串包含匹配」，改为去书名号/卷期与别名映射后的**精确集合匹配**；补齐《政法论丛》《国际法研究》《中国海商法研究》《交大法学》《法制现代化研究》等核心法学期刊，补全 CSSCI 主刊重叠集以确保多体系标签准确，修正《民主与法制》体系归属。
-- **加固 `papercheck.py` 硬门控**：补齐摘要 300～400 字（`--thesis` 300～500 字）上下限拦截、摘要「零自我指称禁语」检查、关键词 3～5 个计数（修复空关键词误报为 1 个）与摘要溯源检查、正文字数区间参数；兼容 `**摘要：**`（冒号在星号内）与无 `## 脚注` 标题/多行脚注续行，扩展汉字统计至 `[\u3007\u4e00-\u9fff]`。
-- **重写 `citecheck.py` 核心核查逻辑**：实装 docstring 承诺的 `--style` 参数；修复缺失 `## 脚注` 时的解包崩溃；修复违规仍恒返回 `exit 0` 的漏拦问题；将重复引用聚合键升级为「作者＋《篇名/书名》」（彻底解决同作者多本专著前 8 字撞车及有无「参见」分裂计数）；修复 40 字窗口把相邻引号后的概括引用误判为直引的漏报；新增中圆点（`·`）外籍法学家国籍括号检测。
-- **升级 `md2docx.py` 与 `docxcheck.py`**：补齐 `#### ` 四级标题、`> ` 仿宋法条块引用与**学术三线表**原生渲染；统一黑体标题 `bold=False` 消除伪粗体矛盾；生成前强校验悬空/重复脚注引用防止损坏 OOXML；在 `docxcheck.py` 中实装正文违规加粗统计、标题纯黑颜色核查与 Markdown 字面符号泄露检查。
-- **修复文本转换与清洗边界**：`pdfpages.py` 与 `mdconvert.py` 改为仅剔除页首/页尾页码，保留页中实证表格独立数字行，`pdfpages.py` 页数不符默认返回非零退出码；`stripbold.py` 兼容并自动规范化 `**摘要：**` 标签；`fixquotes.py` 自动跳过代码块、行内代码、Markdown 链接与 HTML 注释。
-- **加固知网工具链**：`cnki_preflight.py` 兼容 `cnki_downloader` 下划线目录名、自动探测 `tool_registry.py` 的 `login` 补丁状态、不再将正常 `logout` 待命态误判为故障，并支持强清 Windows 只读临时文件；`download.py` 改为同时探测 Chromium `lockfile` / `SingletonLock`。
-- **渐进式披露瘦身与章节补齐**：`SKILL.md` 从 68.3 KB 瘦身至 23.4 KB，补齐缺失的 `## P0` 与 `## P2` 一级章节，修正 P7「三条线」命名与 `anti-defensive-writing` 英文原版章节映射，拆分出 `references/` 四份按需指南并附配套技能平滑降级表，解绑 `$MIMO_PYTHON` 单一宿主限制。
-
-（历史版本记录保留于 Git 提交历史。）
+- 渐进式披露瘦身 `SKILL.md` 并拆分 `references/` 按需参考文档；新增 73 刊精确白名单与 `journal_filter.py`；全面加固 `papercheck`/`citecheck`/`md2docx`/`docxcheck`/`pdfpages`（含 `--auto-start` 倒序页码自动校正）；`download.py` 精确匹配 Playwright Chromium 版本号。
 
 ## License
 

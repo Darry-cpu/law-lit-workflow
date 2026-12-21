@@ -13,12 +13,9 @@
 
 ## 前置
 
-1. `cnki-mcp` 已在本机 **登录过一次**（登录态存在 `~/.cnki-mcp/profiles/default`）。
-2. Python 3.10+，并装 `playwright`；浏览器已安装：
-   `python -m playwright install chromium`（或指向已有的浏览器目录）。
-3. 若浏览器不在 Playwright 默认位置（`%LOCALAPPDATA%\ms-playwright`），脚本会自动探测
-   `C:/ms-playwright`、`D:/ms-playwright`、`E:/ms-playwright`，也可用环境变量
-   `PLAYWRIGHT_BROWSERS_PATH` 直接指定。
+1. `cnki-mcp` 已在本机 **登录过一次**（登录态存在 `~/.cnki-mcp/profiles/default`），或直接使用 `--browser system` 复用本机日常桌面浏览器登录态。
+2. Python 3.10+，并装 `playwright>=1.40`；**若本机已安装桌面 Microsoft Edge（Windows 自带）或 Google Chrome，可直接跳过 `playwright install chromium`（省去 139 MB 内核下载），下载器会自动复用桌面 Edge/Chrome**。
+3. 仅当本机无可用桌面浏览器时再执行 `python -m playwright install chromium`。
 
 ## 用法（命令行，推荐）
 

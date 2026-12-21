@@ -1,6 +1,6 @@
 ---
 name: law-lit-workflow
-description: 法学文献端到端工作流：选题四问门控 → 知网核心期刊检索（CLSCI/CSSCI/北大核心白名单精确过滤、滚动近五年、排除学位论文）→ PDF 独立子目录下载 → 转 Markdown 与印刷页码锚点 → 单篇精读与多文档综合 → 证据映射 → 文献综述/规范论文/法学实证论文写作 → 法学引注规范化 → 原生页下注 Word 产出、去 AI 味另存与渲染校验。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
+description: 法学文献与论文端到端工作流：一键环境体检 → P0 选题四问与法学红队纠错批判 → 知网核心期刊精确白名单检索（支持 cnki-mcp 自动检索与无 MCP 网页导出 TXT/CSV 零配置降级）→ PDF 多桌面浏览器回退下载 → 印刷页码锚点与单篇精读 → 证据映射 → 文献综述/规范论文/法学实证论文写作 → 法学引注核查 → 原生页下注 Word、去 AI 味另存与渲染验收。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
 ---
 
 # 法学文献与论文端到端工作流（law-lit-workflow）
@@ -11,7 +11,7 @@ description: 法学文献端到端工作流：选题四问门控 → 知网核�
 
 - **滚动近五年**：`year_from = 当前系统年份 - 5`，`year_to = 当前系统年份`（可运行 `python "<技能目录>/scripts/journal_filter.py" --years` 获取），**严禁写死年份，且两个参数必须同时传入**。
 - **白名单放宽阈值**：白名单内命中 **< 8 篇** 时方可按 P1 规则逐级放宽；**永不收录**硕博学位论文、报纸文章、会议论文。
-- **门控 1（P0 起点门控）**：未完成选题四问过滤（四项全过）且未获用户最终确认大纲前，**不得进入检索或起草任何正文**。
+- **门控 1（P0 起点＋红队门控）**：未完成「选题四问正向立论」（四项全过）＋「法学红队纠错批判」（`scripts/topic_redteam.py --check plan/topic-redteam.md` 返回 0，全部致命项已处置且由**研究者本人终裁确认**），**不得进入检索或起草任何正文**。
 - **门控 2（P6 证据门控）**：`plan/evidence-map.md` 不存在，**不得开始 P7 综述或论文正文写作**。
 - **门控 3（P7 论文任务包门控）**：整篇论文线（线 B/C）的 `plan/` 三件套（`project-overview.md` / `outline.md` / `progress.md`）及各章任务包未落盘前，**不得起草章节**。
 - **门控 4（P9.5 交付门控）**：`papercheck.py`、`citecheck.py`、`docxcheck.py`、**PDF 渲染看图**及结构五查未全部通过前，**不得向用户交付最终成稿**。
@@ -21,7 +21,7 @@ description: 法学文献端到端工作流：选题四问门控 → 知网核�
 
 | 阶段 | 执行者 / 核心脚本 | 阶段产出物 |
 |---|---|---|
-| **P0 选题确认** | `brainstorming-research` ＋ `humanities-thesis` ＋ 四问过滤 | `plan/project-overview.md`、`plan/outline.md`、`plan/progress.md` |
+| **P0 选题与红队** | `brainstorming-research` ＋ 四问立论 ＋ `scripts/topic_redteam.py`（R1–R6 红队批判） | `plan/project-overview.md`、`plan/topic-redteam.md`、`plan/outline.md`、`plan/progress.md` |
 | **P1 检索** | `cnki-mcp` ＋ `scripts/journal_filter.py`（精确白名单） | `plan/literature-search.md`（含可复现检索日志＋候选表，停下等用户确认） |
 | **P2 下载与全文** | `cnki-mcp` `logout` → `cnki-dl` / `scripts/cnki_downloader/download.py` | `%USERPROFILE%\Downloads\知网文献\<日期_主题>\*.pdf`；`plan/sources.md` |
 | **P3 转 Markdown** | `scripts/mdconvert.py` | `reading/D编号_短题名.md`（仅供连贯文字交叉校对） |
@@ -37,7 +37,7 @@ description: 法学文献端到端工作流：选题四问门控 → 知网核�
 
 - **工作目录结构**：在当前项目工作目录下建立 `plan/`、`reading/`、`reading/paged/`、`reading/cards/`、`synthesis/`、`output/`。**严禁将 PDF 复制进项目目录**。
 - **跨会话断点续作**：中断前直接复制 `assets/handover-template.md` 填全 `plan/HANDOVER.md`（进度、已拍板决策、各产物路径及**本次任务 PDF 子文件夹绝对路径**）；续作首动作先读它并沿用原 PDF 子文件夹。
-- **跨宿主 Python 约定（Python ≥ 3.10）**：优先使用能导入依赖的 `python`（MiMo 宿主可按需用 `$env:MIMO_PYTHON`；跑 `tests/skilltest.py` 一键探测）。
+- **跨宿主与零基础新电脑开箱约定（Python ≥ 3.10）**：新电脑首次使用先跑 `python "<技能目录>/scripts/setup_env.py"`（缺依赖直接 `--install` 一键补齐，有桌面 Edge/Chrome 时自动免装 139 MB Playwright 内核）。**未安装 `cnki-mcp`/`cnki-dl` 时严禁报错阻塞**，自动切入「免 MCP 标准模式」（浏览器搜知网导出 TXT/CSV → `journal_filter.py` 过滤 → 浏览器下载 PDF 归入任务子目录 → P3–P9.5 全自动）。
 
 ---
 
@@ -49,18 +49,23 @@ description: 法学文献端到端工作流：选题四问门控 → 知网核�
    - **尚未解决吗**：既有核心文献是否确实未给出令人信服的解释方案（拒绝低水平重复）；
    - **有研究价值吗**：解决该问题能否产生明确的教义学增量、解释论规则或制度改进意义；
    - **现在能完成吗**：所需文献、裁判样本或实证数据在当前工具链与篇幅内是否可获取、可验证。
-3. 产出 `plan/project-overview.md`、`plan/outline.md`（章节骨架与核心命题）、`plan/progress.md`，**经用户明确确认后**进入 P1。
+3. **法学红队纠错批判（P0 第二步，不与四问重复打卡）**：按 `references/topic-redteam-guide.md` 扮演匿名顶刊审稿人，围绕 **R1–R6 六大法学专属致命盲区**（法条时效与过渡条款／法源位阶错认／伪教义学政策倡议／最强反对说与相反判例／概念与比较法排异／实证选择偏差）运行：
+   ```powershell
+   python "<技能目录>/scripts/topic_redteam.py" --init plan/topic-redteam.md --title "<题目>" --type "<规范论文|实证论文|文献综述>"
+   ```
+   填写 ≥3 条有具体法条/学说/判例依据的攻击与应对方案，**必须交由研究者本人拍板填写「研究者终裁」（AI 严禁代填）**，随后跑通 `python "<技能目录>/scripts/topic_redteam.py" --check plan/topic-redteam.md`（未处置 `致命` 项或空壳占位直接阻断）。
+4. 产出 `plan/project-overview.md`、`plan/topic-redteam.md`、`plan/outline.md`、`plan/progress.md`，**门控 1 通过后**进入 P1。
 
 ## P1 知网检索（精确白名单与可复现日志）
 
-> 详细登录排障与多实例锁清理规则，执行前请按需查阅 `references/cnki-and-pdf-guide.md`。
+> 详细登录排障与多实例锁清理规则见 `references/cnki-and-pdf-guide.md`。**免 MCP 降级通路（新电脑未装 `cnki-mcp` 时自动启用）**：跳过步骤 1–2，由用户在浏览器检索知网（近五年、勾选核心期刊）→ 点击「导出参考文献（RefWorks/TXT 或 CSV）」→ 将导出文件直接传入步骤 3 的 `journal_filter.py` 即可无缝接续！
 
 1. **只读探路**：先调一次 `cnki-mcp` 的 `get-info-by-detail`（已知法学论文主标题）。返回含摘要记录即直接开始检索（**全程不再调 `login`**）；仅当报 `please call login...` 时调一次 `login` 等 30 秒再探；若连续两次超时，运行 `python "<技能目录>/scripts/cnki_preflight.py" --fix` 清理多实例锁冲突。每次只串行发一个 `cnki-mcp` 调用。
 2. **第一轮检索（核心来源）**：先算滚动五年窗口（`year_from = 当前年 - 5`, `year_to = 当前年`），调 `advanced-search`：**检索词必须传 `subject`（主题字段），严禁用 `keywords`**；`year_from` 与 `year_to` 同时传；`source_types=["CSSCI", "北大核心"]`，`sort_by="相关度"`，`limit=50`。
 3. **脚本确定性白名单过滤（严禁大模型心算「包含匹配」）**：
-   将检索结果存为临时 JSON，调用本技能自带过滤脚本比对 `references/journal-whitelist.json`（73 刊三体系完整库，自动映射《法律科学(西北政法大学学报)》等副名并剔除硕博/报纸/会议，彻底防止《法学》误匹配普通含“法学”刊物）：
+   将检索结果（`cnki-mcp` 导出的 JSON，或知网网页导出的 RefWorks/GB/T 7714 `.txt`、`.csv`/`.tsv`）调用本技能自带过滤脚本比对 `references/journal-whitelist.json`（73 刊三体系完整库，自动映射《法律科学(西北政法大学学报)》等副名并剔除硕博/报纸/会议）：
    ```powershell
-   python "<技能目录>/scripts/journal_filter.py" --input raw.json --output kept.json --markdown candidates_table.md
+   python "<技能目录>/scripts/journal_filter.py" --input raw_or_cnki_export.txt --output kept.json --markdown candidates_table.md
    ```
 4. **逐级放宽（仅当白名单命中 < 8 篇时）**：
    - **第二轮**：同检索词与年份，**去掉 `source_types`**（捞取 CLSCI 独有集刊/来源），仍跑 `journal_filter.py` 过白名单；
@@ -193,18 +198,13 @@ python "<技能目录>/scripts/pdfpages.py" "reading/paged/D01_短题名.md" "<P
 
 完整 11 条冲突裁决与外部配套技能缺失降级表见 `references/conflict-resolutions.md`。核心优先级：**用户投稿期刊体例 > `csl-citation` 第二版 > `writing-law`**；摘要唯一听 `law-abstract-writing`（零自我指称 + 300～400 字）；结论唯一听 P7 结论铁律（连贯自然段 + 不复述）；实证线听 `legal-empirical-research-agent`。
 
-## 技能自检（安装或更新后必跑）
+## 技能自检（新电脑装完先跑一遍）
 
-本技能自带完全离线、自包含的端到端冒烟自检套件（使用 `tests/assets/` 夹具测试全部 11 个脚本、白名单精确匹配与逆向违规拦截）：
+1. **一键环境体检 / 装依赖**：`python "<技能目录>/scripts/setup_env.py" --install`（自动装必选依赖并检测桌面 Edge/Chrome，装完自动触发自检）。
+2. **单独跑离线自检（36 项全覆盖）**：`python "<技能目录>/tests/skilltest.py"`（**通过标准：FAIL 数为 0**）。
 
-```powershell
-python "<技能目录>/tests/skilltest.py"
-```
+## 自带脚本、参考与模板清单
 
-**通过标准：FAIL 数为 0**。任何一项 FAIL 均须先按终端输出的补救提示修复后再启动正式写作流程。
-
-## 自带脚本与参考资源清单
-
-- **脚本（`scripts/`）**：`journal_filter.py`（P1 白名单精确过滤）、`cnki_preflight.py`（P1/P2 知网进程与锁体检）、`cnki_downloader/`（P2 可选批量下载器）、`mdconvert.py`（P3 转 MD）、`pdfpages.py`（P3.5 印刷页锚点）、`carddigest.py`（P4/P5 精读卡抽检）、`citecheck.py`（P8/P9.5 引注核查）、`md2docx.py`（P9 原生页下注 Word 生成）、`stripbold.py`（P9.4 正文去加粗）、`fixquotes.py`（P9/P9.4 引号规范）、`docxcheck.py`（P9.5 Word 四要件与版式核查）、`papercheck.py`（P9.5 成稿硬指标核查）。
-- **按需参考（`references/`）**：`journal-whitelist.json`、`cnki-and-pdf-guide.md`、`word-and-rendering-guide.md`、`conflict-resolutions.md`。
-- **可复制模板（`assets/`）**：`reading-card-template.md`（P4 精读卡九节模板）、`evidence-map-template.md`（P6 六类法源证据映射表模板）、`handover-template.md`（跨会话断点续作模板）。
+- **脚本（`scripts/`）**：`setup_env.py`（新电脑一键环境体检与安装）、`topic_redteam.py`（P0 法学红队记录生成与硬校验）、`journal_filter.py`（P1 白名单精确过滤，支持 JSON/RefWorks/GB-T 7714 TXT/CSV）、`cnki_preflight.py`（P1/P2 知网进程与锁体检）、`cnki_downloader/`（P2 可选批量下载器，支持桌面 Edge/Chrome 风控回退）、`mdconvert.py`（P3 转 MD）、`pdfpages.py`（P3.5 印刷页锚点）、`carddigest.py`（P4/P5 精读卡抽检）、`citecheck.py`（P8/P9.5 引注核查）、`md2docx.py`（P9 原生页下注 Word 生成）、`stripbold.py`（P9.4 正文去加粗）、`fixquotes.py`（P9/P9.4 引号规范）、`docxcheck.py`（P9.5 Word 四要件与版式核查）、`papercheck.py`（P9.5 成稿硬指标核查）。
+- **按需参考（`references/`）**：`topic-redteam-guide.md`、`journal-whitelist.json`、`cnki-and-pdf-guide.md`、`word-and-rendering-guide.md`、`conflict-resolutions.md`。
+- **可复制模板（`assets/`）**：`topic-redteam-template.md`（P0 红队批判模板）、`reading-card-template.md`（P4 精读卡九节模板）、`evidence-map-template.md`（P6 六类法源证据映射表模板）、`handover-template.md`（跨会话断点续作模板）。
