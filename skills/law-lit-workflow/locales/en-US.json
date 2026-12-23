@@ -1,4 +1,4 @@
 {
   "displayName": "Law Literature & Paper Workflow",
-  "brief": "One-click setup for legal paper pipeline + zero-uv CNKI MCP (auto-installs, auto-patches & registers cnki-mcp search + cnki-dl desktop-browser download) -> P0 4-question & legal red-team gate -> 73-journal exact whitelist -> print-page close reading -> 6-source evidence map -> drafting -> citation check & native-footnote Word output"
+  "brief": "One-click setup + zero-uv CNKI MCP (auto-search & desktop-browser download) -> P0 4-question & legal red-team gate -> 73-journal exact whitelist -> print-page close reading -> 6-source evidence map -> drafting -> P9.4 dual-tier legal de-AI & CNKI-AIGC guard (7 legal safeguards + aicheck) -> native-footnote Word output"
 }

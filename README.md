@@ -35,7 +35,7 @@ python <技能目录>/scripts/setup_env.py --install
 3. 自动给 `cnki-mcp` 打好**登录防自锁补丁**（同时兼容 `0.2.0` / `0.2.1`，彻底解决无头预检抢锁导致 30 秒超时）；
 4. 自动给 `cnki-mcp` 与 `cnki-dl` 绑定**同一本机桌面浏览器（Windows 自带 Edge 或 Chrome）**，共享登录 Cookies 且**省去 139 MB Playwright Chromium 下载**；
 5. 自动初始化 `~/.cnki-mcp/profiles/default` 默认档案（防止新电脑首次启动 `cnki-mcp` 报错退出），并安全备份合并写入本机 AI 客户端的 MCP 配置文件（同时打印通用 JSON 片段供其他客户端粘贴）；
-6. 自动跑完 **40 项离线自检套件**，看到 **`结果：通过 40 / 失败 0 / 跳过 0（共 40）`** 即全部就绪！
+6. 自动跑完 **43 项离线自检套件**，看到 **`结果：通过 43 / 失败 0 / 跳过 0（共 43）`** 即全部就绪！
 
 ### 第 3 步：重启客户端并完成一次性知网机构登录，直接对话写论文
 
@@ -67,11 +67,14 @@ python <技能目录>/scripts/setup_env.py --install
    - 执行去书名号、卷期后缀剥离与别名映射后的**精确集合匹配**（杜绝子串包含匹配导致《时代法学》误中《法学》），原生兼容 `cnki-mcp` JSON 与知网网页导出的 RefWorks/GB/T 7714 `.txt`、`.csv`/`.tsv`，自动剔除硕博论文/报纸/会议。
 5. **不锁死 Playwright 内置浏览器，遇风控自动回退桌面浏览器**
    - `scripts/cnki_downloader/download.py` 强制校验知网官方域名白名单（`kns.cnki.net` 及 `*.cnki.net`），动态探测本机桌面 Edge/Chrome/Firefox，遇安全验证或频控自动分级切换桌面浏览器，必要时调用日常桌面浏览器直开接管。
-6. **真拦截级机械门控 ＋ 40 项正反向离线自检**
+6. **P9.4 双档位去 AI 味＋降知网 AIGC 与机械诊断（`references/de-ai-and-aigc-guide.md` + `scripts/aicheck.py`）**
+   - 兼顾**期刊盲审质感**与**知网 AIGC 机检压率**：默认走**档位 1（学术发表档）**清理工程黑话与现代 LLM 优雅润色陷阱词、防知网 250–350 字跨段/跨表滑窗连坐；学位论文等需过机检时可切**档位 2（知网过检档）**，强制挂载**法学安全 7 条硬防线**（锁死固定法学搭配中的单字「与」、禁将普通「需要」错改强行规范词「应当」、法条块引用/正文直引/脚注/数值表一字不动、摘要严守 `papercheck.py` 字数与关键词溯源）。
+   - 随附 `scripts/aicheck.py` 自动跳过只读保护区，默认提供定位诊断（退出码 0 不误杀），知网过检前可加 `--strict` 硬卡控。
+7. **真拦截级机械门控 ＋ 43 项正反向离线自检**
    - `scripts/papercheck.py`（P9.5 默认带 `--min-chars 2000`）：硬拦截正文字数过短、摘要越界与零自我指称禁语、关键词 3–5 个及溯源、结论分点或大段雷同、第一人称超限、客套语与脚注断号。
    - `scripts/citecheck.py`：**A–H 项硬拦截**（支持 `--style` 期刊体例覆盖，按「作者＋篇名/书名」归一化防同作者同刊不同篇误合并）；**第 I 项（完全重复脚注）明确为人工确认项，不计入硬拦截退出码**。
    - `scripts/docxcheck.py`：核验 `footnotes.xml` 四要件与 ID 集合严丝合缝（**不允许 0 条目对 0 引用假通过**）、正文 0 违规加粗、标题纯黑无主题蓝及 0 Markdown 字面符号泄露。
-   - `tests/skilltest.py`：**40 项全绿离线自检**，涵盖安装与正反双斜杠零盘符扫描、一键环境医生、知网 MCP 0.2.0/0.2.1 自动补丁＋桌面通道回退＋档案初始化＋客户端配置安全合并、P0 红队正反向拦截、知网 TXT/CSV 解析、下载器域名白名单与浏览器回退链、正向冒烟及 9 项逆向门控测试。
+   - `tests/skilltest.py`：**43 项全绿离线自检**，涵盖安装与正反双斜杠零盘符扫描、一键环境医生、知网 MCP 0.2.0/0.2.1 自动补丁＋桌面通道回退＋档案初始化＋客户端配置安全合并、P0 红队正反向拦截、知网 TXT/CSV 解析、下载器域名白名单与浏览器回退链、`aicheck` 只读防误报与严格拦截、正向冒烟及 9 项逆向门控测试。
 
 ---
 
@@ -88,13 +91,14 @@ skills/law-lit-workflow/
 ├── locales/                             # 中英文展示元数据
 │   ├── zh-CN.json
 │   └── en-US.json
-├── references/                          # 5 份按需加载专题指南与数据表
+├── references/                          # 6 份按需加载专题指南与数据表
 │   ├── topic-redteam-guide.md           # P0 六大法学红队攻击维度、严重度分级与终裁铁律
 │   ├── journal-whitelist.json           # 73 刊三体系法学核心期刊白名单与别名表
 │   ├── cnki-and-pdf-guide.md            # 知网 MCP 一键开通、登录探路、多实例锁排障与 PDF 隔离规则
+│   ├── de-ai-and-aigc-guide.md          # P9.4 双档位去 AI 味＋降知网 AIGC 规程与法学安全 7 条硬防线
 │   ├── word-and-rendering-guide.md      # 原生页下注、PDF 渲染看图验收、PS 编码与特殊尾注附录
-│   └── conflict-resolutions.md          # 11 条多技能冲突终局裁决 + 外部技能缺失平滑降级表
-├── scripts/                             # 14 个确定性核心脚本 + 1 个知网下载 MCP/CLI 组件
+│   └── conflict-resolutions.md          # 12 条多技能冲突终局裁决 + 外部技能缺失平滑降级表
+├── scripts/                             # 15 个确定性核心脚本 + 1 个知网下载 MCP/CLI 组件
 │   ├── setup_env.py                     # 新电脑一键全套安装与环境医生（串联核心库 + 知网 MCP + 自检）
 │   ├── setup_cnki_mcp.py                # 知网 MCP（cnki-mcp + cnki-dl）免 uv 安装、自动打补丁、档案初始化与客户端注册
 │   ├── topic_redteam.py                 # P0 法学红队批判表初始化与防空壳硬校验
@@ -105,13 +109,14 @@ skills/law-lit-workflow/
 │   ├── carddigest.py                    # P4/P5 精读卡章节抽检
 │   ├── citecheck.py                     # P8/P9.5 法学引注体例核查（A–H 硬拦，I 人工确认）
 │   ├── md2docx.py                       # P9 原生页下注 + 三线表 + 仿宋法条块引用 Word 生成
+│   ├── aicheck.py                       # P9.4/P9.5 法学 AI 腔与知网滑窗高危信号诊断（默认提示，--strict 硬拦）
 │   ├── stripbold.py                     # P9.4 正文去加粗（兼容并规范化摘要/关键词标签）
 │   ├── fixquotes.py                     # P9/P9.4 半角双引号成对转中文弯引号（跳过代码与注释）
 │   ├── docxcheck.py                     # P9.5 Word 四要件（禁 0 脚注假通过）、违规加粗与标题颜色核查
 │   ├── papercheck.py                    # P9.5 正文字数/摘要/禁语/关键词/结论/脚注硬指标核查
 │   └── cnki_downloader/                 # P2 知网 PDF 批量下载器与 cnki-dl MCP 服务器（支持桌面 Edge/Chrome 风控回退）
 └── tests/
-    ├── skilltest.py                     # 40 项正反向离线自检套件
+    ├── skilltest.py                     # 43 项正反向离线自检套件
     └── assets/                          # 自包含样例 PDF、合规样例论文与精读卡
 ```
 
@@ -123,7 +128,7 @@ skills/law-lit-workflow/
 
 | 组件 / 包名 | 最低版本 | 必选 / 可选 | 用途说明 |
 |---|---|---|---|
-| `Python` | `>= 3.11`（核心 `>= 3.10`） | **必选** | 运行全部 14 个核心脚本、知网 MCP 独立环境与 40 项自检 |
+| `Python` | `>= 3.11`（核心 `>= 3.10`） | **必选** | 运行全部 15 个核心脚本、知网 MCP 独立环境与 43 项自检 |
 | `pypdf` | `>= 4.0` | **必选** | P3.5 `pdfpages.py` 印刷页码锚点切分与倒序页码自动校正 |
 | `python-docx` | `>= 1.1` | **必选** | P9 `md2docx.py` Word 生成与 P9.5 `docxcheck.py` 版式核验 |
 | `lxml` | `>= 4.9` | **必选** | `python-docx` 底层 OOXML 节点与三线表操作 |
@@ -135,7 +140,7 @@ skills/law-lit-workflow/
 常用维护命令：
 
 ```bash
-# 1) 小白一键全套安装（核心依赖 + 知网 MCP 自动安装/打补丁/注册客户端 + 40 项自检）
+# 1) 小白一键全套安装（核心依赖 + 知网 MCP 自动安装/打补丁/注册客户端 + 43 项自检）
 python <技能目录>/scripts/setup_env.py --install
 
 # 2) 仅检查或单独开通/修复知网 MCP（免 uv）
@@ -145,15 +150,21 @@ python <技能目录>/scripts/setup_cnki_mcp.py --patch          # 给本机已�
 python <技能目录>/scripts/setup_cnki_mcp.py --login          # 弹出浏览器完成一次性知网机构登录
 python <技能目录>/scripts/setup_cnki_mcp.py --print-config   # 打印可手工粘贴的 mcpServers JSON
 
-# 3) 单独运行 40 项离线自检套件
+# 3) 单独运行 43 项离线自检套件
 python <技能目录>/tests/skilltest.py
 ```
 
-预期自检输出：`结果：通过 40 / 失败 0 / 跳过 0（共 40）`。
+预期自检输出：`结果：通过 43 / 失败 0 / 跳过 0（共 43）`。
 
 ---
 
 ## 更新记录
+
+### 2026-12-23 P9.4 双档位去 AI 味＋降知网 AIGC 与机械诊断（v2.6）
+
+- **新增 `references/de-ai-and-aigc-guide.md`**：融合法学期刊写作规范与知网 AIGC 逆向防护规律（MIT 协议参考致谢 [mengxizhuo/fuckAIGC](https://github.com/mengxizhuo/fuckAIGC) V1.0），将 P9.4 升级为**双档位模式**——默认「档位 1：学术发表档」（清工程黑话与现代 LLM 优雅润色陷阱词双黑名单、消英文被动/双破折号、防知网 250–350 字跨段跨表滑窗连坐、500–1200 字分批紧贴骨架精修）；学位论文过机检按需启用「档位 2：知网过检档」，并强制挂载**法学安全 7 条硬防线**（锁死固定法学搭配中的单字「与」、禁将普通「需要」错改强行规范词「应当」、法条块引用/直引引号/脚注/数值表绝对只读、豁免法教义学实质辨析句、摘要严守 `papercheck.py` 字数与关键词溯源），附 3 组法学专属三方对照示范。
+- **新增 `scripts/aicheck.py` 机械诊断脚本**：自动跳过法条块引用 `>`、直引引号 `“...”`、脚注定义区与纯数值表，精准定位双黑名单、空泛二元对照、英文双破折号/被动腔、四字格顿号串、短冒号过渡段与高危文字总结大表；默认提示定位（退出码 0 防误杀），知网过检前支持 `--strict` 硬卡控。
+- **冲突裁决与离线自检同步升级**：`references/conflict-resolutions.md` 新增第 12 条终局裁决（法学语义不变量与术语保护绝对高于降 AIGC 词汇替换）；`tests/skilltest.py` 扩充至 **43 项全绿**。
 
 ### 2026-12-21 知网 MCP（自动检索 + 自动下载）免 `uv` 一键开箱即用（v2.5）
 

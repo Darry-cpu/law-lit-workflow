@@ -96,11 +96,12 @@ need_refs = [
     "topic-redteam-guide.md",
     "journal-whitelist.json",
     "cnki-and-pdf-guide.md",
+    "de-ai-and-aigc-guide.md",
     "word-and-rendering-guide.md",
     "conflict-resolutions.md",
 ]
 missing_refs = [r for r in need_refs if not (REF / r).is_file()]
-check("5 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
+check("6 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
 
 need_templates = [
     "topic-redteam-template.md",
@@ -114,12 +115,12 @@ check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS
 
 need_scripts = [
     "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "cnki_preflight",
-    "mdconvert", "pdfpages", "papercheck", "citecheck",
+    "mdconvert", "pdfpages", "papercheck", "citecheck", "aicheck",
     "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
 found_scripts = {p.stem for p in SCR.glob("*.py")}
 check(
-    "14 个核心脚本随包分发",
+    "15 个核心脚本随包分发",
     set(need_scripts) <= found_scripts,
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
@@ -528,6 +529,72 @@ try:
     )
     rc_mg, o_mg = run([PY_MAIN, "-c", merge_code])
     check("知网 MCP：客户端配置安全合并、保留原有服务与防覆盖机制正常", rc_mg == 0 and "OK" in o_mg, o_mg[-120:] if rc_mg != 0 else "")
+
+    # 29) P9.4 aicheck 正向防误报：跳过法条块引用 >、直引引号、脚注定义区与纯数值表
+    ai_clean = tmp / "ai_clean.md"
+    ai_clean.write_text(
+        "# 审判独立与司法管理\n\n"
+        "权利与义务的法定分配须以实定法为基点。原文曾提到“制度抓手仍显不足”[^1]。\n\n"
+        "> 第十条 原条文块引用示例：即使条文或引语含抓手、侧重于、仍显不足也不得误报。\n\n"
+        "| 模型变量 | 系数 | 标准误 | p值 | 样本量 |\n"
+        "|---|---|---|---|---|\n"
+        "| 结案率 | 0.42 | 0.11 | 0.001 | 1200 |\n"
+        "| 改判率 | -0.18 | 0.07 | 0.012 | 1200 |\n"
+        "| 调解率 | 0.09 | 0.05 | 0.084 | 1200 |\n\n"
+        "## 脚注\n\n"
+        "[^1]: 参见张三：《论制度抓手与赋能闭环》，载《法学》2024年第1期，第12页。\n",
+        encoding="utf-8",
+    )
+    rc_ac, o_ac = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_clean), "--strict"])
+    check(
+        "P9.4 aicheck 正向防误报（跳过法条块引用/直引/脚注/数值表）",
+        rc_ac == 0 and "数值/参数表 1 张" in o_ac and "未检出上述高危" in o_ac,
+        o_ac[-120:] if rc_ac != 0 else "",
+    )
+
+    # 30) P9.4 aicheck 默认提示（退出码 0）与 --strict 硬拦截（检出双黑名单/双破折号/英文被动/高危总结大表）
+    ai_dirty = tmp / "ai_dirty.md"
+    ai_dirty.write_text(
+        "# 考核机制检视\n\n"
+        "当前考核制度的闭环落地仍显不足，对疑难案件所蕴含的裁判难度在较大程度上难以衡量。"
+        "这一边界——制度与实践之间存在张力——需要被清醒认识。具体表现在以下三个方面：\n\n"
+        "| 审查领域 | 实务典型失范形态 | 规范后果说明 |\n"
+        "|---|---|---|\n"
+        "| 指标设定 | 规则供给不足、指标权重失衡、异议救济缺位、问责泛化倾向 | 各级法院普遍把数量指标直接挂钩评优晋升，导致一线承办法官被迫回避疑难复杂案件 |\n"
+        "| 绩效运用 | 行政干预隐性化、考核周期碎片化、申诉渠道形式化、结果公开不足 | 考核结果缺乏正当程序审查机制，使得原本属于司法管理事务的评价异化为个案施压手段 |\n",
+        encoding="utf-8",
+    )
+    rc_ad_warn, o_ad_warn = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_dirty)])
+    rc_ad_strict, o_ad_strict = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_dirty), "--strict"])
+    check(
+        "P9.4 aicheck 默认提示退出0且 --strict 硬拦双黑名单/英文被动/高危文字大表",
+        rc_ad_warn == 0
+        and rc_ad_strict != 0
+        and "工程黑话与空泛套词：2 处" in o_ad_strict
+        and "现代 LLM 优雅润色陷阱词（知网高 AI 风险）：3 处" in o_ad_strict
+        and "英文直译双破折号" in o_ad_strict
+        and "英文被动腔" in o_ad_strict
+        and "高危文字总结大表" in o_ad_strict,
+        o_ad_strict[-160:] if not (rc_ad_warn == 0 and rc_ad_strict != 0) else "",
+    )
+
+    # 31) P9.4 aicheck 回归：自然平实改写后的 ≥150 字法学对比表可通过 --strict
+    ai_fixed_tbl = tmp / "ai_fixed_table.md"
+    ai_fixed_tbl.write_text(
+        "# 考核机制检视\n\n"
+        "现行考核规则与法官依法独立审理之间的张力须予清晰界定。\n\n"
+        "| 审查领域 | 实务典型情形 | 规范后果 |\n"
+        "|---|---|---|\n"
+        "| 指标设定 | 上位法依据偏少，数量指标所占权重过高，且各地尚未建立统一的繁简分流折算办法 | 一线承办法官面对疑难复杂案件时容易因周期拉长而在年度考评中处于不利位置 |\n"
+        "| 绩效运用 | 考核结果直接与评优晋升挂钩，但缺乏独立的异议复核程序和说明理由义务 | 原本属于内部行政管理的绩效评价可能反向传导至个案裁判，影响法官独立判断 |\n",
+        encoding="utf-8",
+    )
+    rc_aft, o_aft = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_fixed_tbl), "--strict"])
+    check(
+        "回归：aicheck --strict 放行已打破四字格排比的平实法学对比表",
+        rc_aft == 0 and "已人工平实化" in o_aft,
+        o_aft[-120:] if rc_aft != 0 else "",
+    )
 
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
