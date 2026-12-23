@@ -30,15 +30,22 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import os
 import pathlib
 import re
+import secrets
 import sys
 
 _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _md_utils import split_body_and_footnotes, strip_html_comments
+from _md_utils import (
+    file_sha256,
+    is_same_physical_file,
+    split_body_and_footnotes,
+    strip_html_comments,
+)
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 PARTIES_COMMENT_RE = re.compile(r"<!--\s*parties\s*[:：]\s*([^>]+?)\s*-->", re.IGNORECASE)
@@ -506,8 +513,8 @@ def compare_block_pair(
     r_mod_txt = _strip_comments_and_quotes_for_modality(r_nocomment)
     o_exc = EXCEPTION_RE.findall(o_mod_txt)
     r_exc = EXCEPTION_RE.findall(r_mod_txt)
-    if len(o_exc) != len(r_exc):
-        issues.append(("EXCEPTION_DRIFT", f"例外/但书条款数量或边界变化：原 {o_exc} vs 改 {r_exc}"))
+    if o_exc != r_exc:
+        issues.append(("EXCEPTION_DRIFT", f"例外/但书条款内容或边界变化：原 {o_exc} vs 改 {r_exc}"))
 
     o_cond = STRICT_COND_RE.findall(o_mod_txt)
     r_cond = STRICT_COND_RE.findall(r_mod_txt)
@@ -674,6 +681,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"✗ 找不到润色稿：{args.revised}", file=sys.stderr)
         return 2
 
+    target_out = args.out or args.revised
+    if is_same_physical_file(args.original, args.revised):
+        print(f"✗ 拒绝执行：润色稿与原稿指向同一物理文件（{args.revised}）", file=sys.stderr)
+        return 2
+    if is_same_physical_file(args.original, target_out):
+        print(f"✗ 拒绝写入：输出路径指向原稿同一物理文件（{target_out}）", file=sys.stderr)
+        return 2
+    if args.report and is_same_physical_file(args.original, args.report):
+        print(f"✗ 拒绝写入：报告路径指向原稿同一物理文件（{args.report}）", file=sys.stderr)
+        return 2
+
     extra_parties = [x.strip() for x in re.split(r"[,，、；;]", args.parties) if x.strip()]
     orig_text = args.original.read_text(encoding="utf-8")
     rev_text = args.revised.read_text(encoding="utf-8")
@@ -697,7 +715,6 @@ def main(argv: list[str] | None = None) -> int:
     rolled_blocks: list[str] = []
     rolled_secs: list[int] = []
     rolled_fns: list[int] = []
-    target_out = args.out or args.revised
 
     if need_rollback and (not initial_res["passed"] or manual_rb_blocks or manual_rb_secs):
         # 整篇章节数都已对不上时，直接整篇恢复为原稿以保真
@@ -743,11 +760,21 @@ def main(argv: list[str] | None = None) -> int:
 
             rebuilt = render_document(rev_doc, block_overrides, sec_overrides, fn_overrides)
 
-        target_out.parent.mkdir(parents=True, exist_ok=True)
-        target_out.write_text(rebuilt, encoding="utf-8")
-        # 立即对回退后的文本重新执行完整双稿复查
+        # 先对回退后的文本在内存中做完整双稿复查，通过后才先写临时文件再原子替换目标文件
         rev_doc_after = parse_document(rebuilt, extra_parties=extra_parties)
         final_res = run_comparison(orig_doc, rev_doc_after, parties, min_retention=args.min_retention)
+        if final_res["passed"]:
+            target_out.parent.mkdir(parents=True, exist_ok=True)
+            tmp_md = target_out.parent / f".fidelity_tmp_{os.getpid()}_{secrets.token_hex(4)}.md"
+            try:
+                tmp_md.write_text(rebuilt, encoding="utf-8")
+                os.replace(str(tmp_md), str(target_out))
+            finally:
+                if tmp_md.exists():
+                    try:
+                        tmp_md.unlink()
+                    except OSError:
+                        pass
 
     # 统计回退比例（仅统计非标题正文块，计算回退段数占本轮涉及改写段数的比例）
     orig_sec_lookup = {idx: blks for idx, _, blks in orig_doc.sections}
@@ -780,6 +807,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print("=" * 72)
     print(f"双稿内容保真核对：{args.original.name}  ↔  {(target_out if need_rollback else args.revised).name}")
+    print(f"原稿 SHA-256：{file_sha256(args.original)}")
+    print(f"改稿 SHA-256：{file_sha256(target_out if (need_rollback and final_res['passed']) else args.revised)}")
     print(f"已跟踪当事人：{parties or '无显式标记'}")
     print("=" * 72)
 

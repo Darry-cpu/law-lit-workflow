@@ -17,8 +17,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
+import secrets
 import shutil
 import sys
 import zipfile
@@ -34,7 +36,7 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _md_utils import split_body_and_footnotes, strip_html_comments
+from _md_utils import is_same_physical_file, split_body_and_footnotes, strip_html_comments
 
 BODY_FONT = "宋体"
 HEAD_FONT = "黑体"
@@ -290,10 +292,20 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Markdown → 带真页下注的法学论文 .docx")
     ap.add_argument("src", help="输入 Markdown 路径")
     ap.add_argument("dst", help="输出 .docx 路径")
+    ap.add_argument("--original", default=None, help="可选：P9 原稿路径（用于强拦截输出指向原稿）")
     ap.add_argument("--bold-headings", action="store_true", help="对黑体标题额外叠加 w:b 加粗属性（默认关闭以避免伪粗体）")
     a = ap.parse_args()
 
-    text = pathlib.Path(a.src).read_text(encoding="utf-8")
+    src_path = pathlib.Path(a.src)
+    dst_path = pathlib.Path(a.dst)
+    if is_same_physical_file(src_path, dst_path):
+        print(f"错误：输出路径不能指向输入源文件（{dst_path}）", file=sys.stderr)
+        return 1
+    if a.original and is_same_physical_file(pathlib.Path(a.original), dst_path):
+        print(f"错误：输出路径指向原稿同一文件（{dst_path}），拒绝写入", file=sys.stderr)
+        return 1
+
+    text = src_path.read_text(encoding="utf-8")
     body_lines, defs = extract_body_and_defs(text)
     body = "\n".join(body_lines)
 
@@ -336,10 +348,10 @@ def main() -> int:
             continue
 
         # Markdown 表格块（连续以 | 开头的行）
-        if line.startswith("|") and idx + 1 < len(body_lines) and body_lines[idx + 1].strip().startswith("|"):
+        if line.startswith("|") and idx + 1 < len(body_lines) and strip_html_comments(body_lines[idx + 1]).strip().startswith("|"):
             tbl_buf: list[str] = []
-            while idx < len(body_lines) and body_lines[idx].strip().startswith("|"):
-                tbl_buf.append(body_lines[idx])
+            while idx < len(body_lines) and strip_html_comments(body_lines[idx]).strip().startswith("|"):
+                tbl_buf.append(strip_html_comments(body_lines[idx]))
                 idx += 1
             render_markdown_table(doc, tbl_buf)
             continue
@@ -386,11 +398,20 @@ def main() -> int:
 
         idx += 1
 
-    dst_path = pathlib.Path(a.dst)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(dst_path))
-    if defs:
-        inject_parts(dst_path, defs)
+    # 先写同目录临时文件并完成脚注注入，全部成功后再原子替换目标路径，失败绝不破坏已有合格 Word
+    tmp_path = dst_path.parent / f".md2docx_tmp_{os.getpid()}_{secrets.token_hex(4)}.docx"
+    try:
+        doc.save(str(tmp_path))
+        if defs:
+            inject_parts(tmp_path, defs)
+        os.replace(str(tmp_path), str(dst_path))
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
     used = set(ref_nums)
     orphan = sorted(set(defs) - used)

@@ -1,4 +1,4 @@
-﻿# law-lit-workflow（v3.0）
+﻿# law-lit-workflow（v3.0.1）
 
 法学文献与论文**一键安装＋免 `uv` 知网 MCP（自动检索 `cnki-mcp` + 自动下载 `cnki-dl`）→ P0 选题四问与法学红队纠错批判 → 知网 73 刊精确白名单检索 → 多桌面浏览器回退 PDF 下载 → 转 MD 与印刷页码锚点 → 单篇精读 → 多文档综合 → 六类法源证据映射 → 三线写作（综述 / 规范论文 / 实证论文）→ 法学引注规范化 → P9.4 自动语言校对、双稿内容保真核对与无损回退 → P9.5 一键总检并静默交付原生页下注 Word**的端到端工作流 Skill。
 
@@ -35,7 +35,7 @@ python <技能目录>/scripts/setup_env.py --install
 3. 自动给 `cnki-mcp` 打好**登录防自锁补丁**（同时兼容 `0.2.0` / `0.2.1`，彻底解决无头预检抢锁导致 30 秒超时）；
 4. 自动给 `cnki-mcp` 与 `cnki-dl` 绑定**同一本机桌面浏览器（Windows 自带 Edge 或 Chrome）**，共享登录 Cookies 且**省去 139 MB Playwright Chromium 下载**；
 5. 自动初始化 `~/.cnki-mcp/profiles/default` 默认档案（防止新电脑首次启动 `cnki-mcp` 报错退出），并安全备份合并写入本机 AI 客户端的 MCP 配置文件（同时打印通用 JSON 片段供其他客户端粘贴）；
-6. 自动跑完 **48 项离线自检套件**，看到 **`结果：通过 48 / 失败 0 / 跳过 0（共 48）`** 即全部就绪！
+6. 自动跑完 **54 项离线自检套件**，看到 **`结果：通过 54 / 失败 0 / 跳过 0（共 54）`** 即全部就绪！
 
 ### 第 3 步：重启客户端并完成一次性知网机构登录，直接对话写论文
 
@@ -63,13 +63,12 @@ python <技能目录>/scripts/setup_env.py --install
    - 内置 `references/journal-whitelist.json` 与 `scripts/journal_filter.py`，执行去书名号、卷期后缀剥离与别名映射后的**精确集合匹配**（杜绝《时代法学》误中《法学》），兼容 `cnki-mcp` JSON 与知网网页导出的 RefWorks/GB-T 7714 `.txt`、`.csv`/`.tsv`，自动剔除硕博/报纸/会议。
 5. **不锁死 Playwright 内置浏览器，遇风控自动回退桌面浏览器**
    - `scripts/cnki_downloader/download.py` 强制校验知网官方域名白名单（`kns.cnki.net` 及 `*.cnki.net`），遇安全验证自动切换桌面 Edge/Chrome 或日常桌面浏览器直开接管。
-6. **P9.4 自动语言校对、双稿内容保真核对、无损回退与静默交付**
-   - 只做内容保真与法学语言校对（不加针对检测器的对抗规则）；保留 P9 原稿，另存润色稿。
-   - `scripts/fidelitycheck.py` 按对应段落有序核对法条块引用与条号、案号、直引、脚注定义及所在句位次（防挪句）、金额与当事人绑定（防互换）、日期、数字、已标记当事人（支持隐藏注释 `<!-- parties: ... -->`），以及义务强度/规范模态（拦截「应当→可以」及同段互换）、例外、适用条件与否定范围锚点，配合 AI 上下文语义复核。
-   - 发现问题自动修复重查（最多 2 轮），存疑或无法对齐的段/节自动回退原稿（回退超 50% 仅附一句极简说明）；正常仅交付最终一份 Word，校对记录静默留存工作目录，仅遇无法自动解决的交付阻塞才告知用户。
-7. **P9.5 一键总检入口（`scripts/gatecheck.py`）＋ 48 项全绿离线自检**
-   - 一条命令串联执行 `papercheck`（含纯法学语言提示）、`citecheck`（A–H 硬拦，I 人工确认）、`fidelitycheck`（双稿保真）、`stripbold --check`、`fixquotes --check`（已修复成对半角直引号拦截）与 `docxcheck`（禁 0 脚注假通过、零违规加粗、纯黑标题、零 Markdown/注释泄露）。
-   - 共享核心工具 `scripts/_md_utils.py` 消除跨脚本重复解析，主控 `SKILL.md` 精简至 ~22 KB 释放大模型上下文。
+6. **P9.4 / P9.5 自动校对、独立语义复核、四方 SHA-256 绑定与原子交付**
+   - 只做内容保真与法学语言校对（不加针对检测器的规则）；保留 P9 原稿，另存润色稿，输出路径严禁以相对路径、硬链接或符号链接指向原稿。
+   - **双稿脚本核对 ＋ 独立语义复核缺一不可**：`scripts/fidelitycheck.py` 逐段有序核对法条/案号/引文/脚注位次/金额/日期/数字/当事人/规范模态/例外/否定锚点，再由独立复核者直接同时看原稿与改稿检查义务强度、适用条件、例外、否定范围与主体并落盘带 SHA-256 绑定的 `语义复核.json`（缺失、过期或非 PASS 均阻断放行）。
+   - **全新原子导出＋四方绑定防替换**：`scripts/gatecheck.py` 强制校验 `--original` 与 `--review`、串跑全部 Markdown 门控，随后从复核稿全新导出临时 Word 并经 `docxcheck.py --source-md` 逐段核对正文、表格、脚注与引用位置，通过后才原子替换正式 Word 并生成四方 SHA-256 绑定清单（`*.manifest.json`）；失败绝不动原稿与上次合格 Word；交付前支持 `--verify-delivery` 防验完后替换 Word。
+7. **54 项全绿离线自检 ＋ 共享精简架构**
+   - 共享模块 `scripts/_md_utils.py` 统一脚注剥离、HTML 注释清理、SHA-256 计算与底层同源路径防线；`SKILL.md` 精简至 ~22 KB；`tests/skilltest.py` 覆盖 54 项正反向回归测试。
 
 ---
 
@@ -94,7 +93,7 @@ skills/law-lit-workflow/
 │   ├── word-and-rendering-guide.md      # 原生页下注、PDF 渲染看图验收、PS 编码与特殊尾注附录
 │   └── conflict-resolutions.md          # 12 条多技能冲突终局裁决 + 外部技能缺失平滑降级矩阵
 ├── scripts/                             # 16 个核心脚本 + 1 个内部共享模块 + 1 个知网下载 MCP/CLI 组件
-│   ├── _md_utils.py                     # 内部共享 Markdown 脚注剥离、HTML 注释清理与 PDF 断行拼接工具
+│   ├── _md_utils.py                     # 内部共享脚注剥离、HTML 注释清理、SHA-256 与路径同源防线
 │   ├── setup_env.py                     # 新电脑一键全套安装与环境医生（串联核心库 + 知网 MCP + 自检）
 │   ├── setup_cnki_mcp.py                # 知网 MCP（cnki-mcp + cnki-dl）免 uv 安装、自动打补丁、档案初始化与客户端注册
 │   ├── topic_redteam.py                 # P0 法学红队批判表初始化与防空壳硬校验
@@ -104,16 +103,16 @@ skills/law-lit-workflow/
 │   ├── pdfpages.py                      # P3.5 PDF 物理页→印刷页锚点映射（含 --auto-start 倒序校正）
 │   ├── carddigest.py                    # P4/P5 精读卡章节抽检
 │   ├── citecheck.py                     # P8/P9.5 法学引注体例核查（A–H 硬拦，I 人工确认）
-│   ├── md2docx.py                       # P9 原生页下注 + 三线表 + 仿宋法条块引用 Word 生成（自动剥离 HTML 注释）
+│   ├── md2docx.py                       # P9 原生页下注 + 三线表 + 仿宋法条块引用 Word 原子导出
 │   ├── fidelitycheck.py                 # P9.4 原稿↔润色稿双稿内容保真核对、自动段/节回退与高回退比例提醒
 │   ├── stripbold.py                     # P9.4 正文去加粗（兼容并规范化摘要/关键词标签）
 │   ├── fixquotes.py                     # P9/P9.4 半角双引号成对转中文弯引号（--check 严格拦截残留半角引号）
-│   ├── docxcheck.py                     # P9.5 Word 四要件（禁 0 脚注假通过）、违规加粗、标题颜色与符号泄露核查
+│   ├── docxcheck.py                     # P9.5 Word 四要件、版式规范与 --source-md 逐段/表格/脚注/引用位置一致性核查
 │   ├── papercheck.py                    # P9.5 正文字数/摘要/禁语/关键词/结论/脚注硬指标 ＋ 纯法学语言校对提示
-│   ├── gatecheck.py                     # P9.5 一键机械总检入口（串联全部 6 道硬门控）
+│   ├── gatecheck.py                     # P9.5 正式交付放行门控（强制原稿＋语义复核＋全新原子导出＋四方 SHA-256 绑定）
 │   └── cnki_downloader/                 # P2 知网 PDF 批量下载器与 cnki-dl MCP 服务器（支持桌面 Edge/Chrome 风控回退）
 └── tests/
-    ├── skilltest.py                     # 48 项正反向离线自检套件
+    ├── skilltest.py                     # 54 项正反向离线自检套件
     └── assets/                          # 自包含样例 PDF、合规样例论文与精读卡
 ```
 
@@ -125,7 +124,7 @@ skills/law-lit-workflow/
 
 | 组件 / 包名 | 最低版本 | 必选 / 可选 | 用途说明 |
 |---|---|---|---|
-| `Python` | `>= 3.11`（核心 `>= 3.10`） | **必选** | 运行全部 16 个核心脚本、知网 MCP 独立环境与 48 项自检 |
+| `Python` | `>= 3.11`（核心 `>= 3.10`） | **必选** | 运行全部 16 个核心脚本、知网 MCP 独立环境与 54 项自检 |
 | `pypdf` | `>= 4.0` | **必选** | P3.5 `pdfpages.py` 印刷页码锚点切分与倒序页码自动校正 |
 | `python-docx` | `>= 1.1` | **必选** | P9 `md2docx.py` Word 生成与 P9.5 `docxcheck.py` 版式核验 |
 | `lxml` | `>= 4.9` | **必选** | `python-docx` 底层 OOXML 节点与三线表操作 |
@@ -137,7 +136,7 @@ skills/law-lit-workflow/
 常用维护与检验命令：
 
 ```bash
-# 1) 小白一键全套安装（核心依赖 + 知网 MCP 自动安装/打补丁/注册客户端 + 48 项自检）
+# 1) 小白一键全套安装（核心依赖 + 知网 MCP 自动安装/打补丁/注册客户端 + 54 项自检）
 python <技能目录>/scripts/setup_env.py --install
 
 # 2) 仅检查或单独开通/修复知网 MCP（免 uv）
@@ -145,18 +144,28 @@ python <技能目录>/scripts/setup_cnki_mcp.py --check
 python <技能目录>/scripts/setup_cnki_mcp.py --install --register-mcp
 python <技能目录>/scripts/setup_cnki_mcp.py --login          # 弹出浏览器完成一次性知网机构登录
 
-# 3) P9.5 交付前一键机械总检（串联全部 6 道硬门控）
-python <技能目录>/scripts/gatecheck.py output/论文_润色版.md output/论文_润色版.docx --original output/论文.md --min-chars 2000
+# 3) P9.5 正式交付放行（强制原稿＋语义复核绑定＋全新原子导出＋四方 SHA-256 绑定）
+python <技能目录>/scripts/gatecheck.py output/论文_润色版.md output/论文_润色版.docx --original output/论文.md --review output/论文_语义复核.json --min-chars 2000
+python <技能目录>/scripts/gatecheck.py --verify-delivery output/论文_润色版.docx.manifest.json
 
-# 4) 单独运行 48 项离线自检套件
+# 4) 单独运行 54 项离线自检套件
 python <技能目录>/tests/skilltest.py
 ```
 
-预期自检输出：`结果：通过 48 / 失败 0 / 跳过 0（共 48）`。
+预期自检输出：`结果：通过 54 / 失败 0 / 跳过 0（共 54）`。
 
 ---
 
 ## 更新记录
+
+### 2026-12-23 P9.5 交付放行逻辑与四方校验值绑定补丁（v3.0.1）
+
+- **强制原稿与独立语义复核绑定**：`scripts/gatecheck.py` 将 `--original` 与 `--review` 设为正式交付必填项；校验原稿可读性及语义复核 JSON 中的实时 `original_sha256` / `revised_sha256`、五大法学语义检查维度与 `verdict == "PASS"`，脚本通过不能代替语义复核，复核缺失或改稿后过期立即阻断。
+- **全新原子导出＋正文/表格/脚注/引用位置全核对＋四方绑定防替换**：
+  - `scripts/docxcheck.py` 新增 `--source-md`，基于 OOXML 逐段核对导出 Word 与复核 Markdown 的正文、表格单元格、脚注文本与脚注引用精确字符偏移，彻底拦截“新版 Markdown 配旧 Word”；
+  - `scripts/gatecheck.py` 默认先写同目录临时 `.docx`，全量验收通过且二次核对输入哈希未变后才原子替换正式 Word，失败绝不动原稿与上次合格 Word，并写入四方 SHA-256 绑定清单（`*.manifest.json`）及 `--verify-delivery` 防验完后替换 Word；
+  - `scripts/_md_utils.py` 新增跨路径写法与链接防线（`is_same_physical_file`，拦截相对路径、大小写变体、硬链接、符号链接与目录联接指向原稿），全面接入 `fidelitycheck.py`、`md2docx.py` 与 `gatecheck.py`；`fidelitycheck.py` 同时将例外条款校验收紧为逐词有序比对（拦截「除法律另有规定外」改为「除合同另有约定外」）。
+- **回归测试扩充至 54 项全绿 ＋ 真实模型两句语义复核实测**：新增新版 Markdown 配旧 Word、缺原稿、复核后又改稿、验完后换 Word、输出指向原稿（相对路径＋链接）且失败不动原稿与上次合格 Word 等回归测试，并由独立真实模型完成「应当→可以」与「除法律另有规定外→除合同另有约定外」语义复核实测。
 
 ### 2026-12-23 全面架构精简、漏洞修补与 P9.5 一键总检（v3.0）
 

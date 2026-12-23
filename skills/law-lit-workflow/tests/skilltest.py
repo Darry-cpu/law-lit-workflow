@@ -585,7 +585,45 @@ try:
         rc_cc_cmt == 0 and rc_md_cmt == 0 and rc_dc_cmt == 0,
     )
 
-    # 32-34) P9.4 双稿内容保真核对与自动回退三条完整路径（使用虚构法学论文稿件）
+    # 32-42) P9.4 / P9.5 双稿内容保真、独立语义复核绑定、四方 SHA-256 原子交付与防替换全路径测试
+    import hashlib
+    import json
+    import os
+
+    def _sha(p: pathlib.Path) -> str:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    def _write_review(
+        dst: pathlib.Path,
+        orig_p: pathlib.Path,
+        rev_p: pathlib.Path,
+        *,
+        verdict: str = "PASS",
+        issues: list | None = None,
+        scope: list[str] | None = None,
+    ) -> pathlib.Path:
+        payload = {
+            "schema_version": 1,
+            "reviewed_at": "2026-12-23T23:45:00+08:00",
+            "reviewer": "selftest-semantic-reviewer",
+            "original_path": str(orig_p),
+            "original_sha256": _sha(orig_p),
+            "revised_path": str(rev_p),
+            "revised_sha256": _sha(rev_p),
+            "scope_checked": scope if scope is not None else [
+                "obligation_intensity",
+                "applicability_conditions",
+                "exceptions",
+                "negation_scope",
+                "subjects_and_parties",
+            ],
+            "verdict": verdict,
+            "issues": issues or [],
+            "summary": "测试语义复核记录",
+        }
+        dst.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return dst
+
     fic_orig = tmp / "fic_orig.md"
     fic_orig_text = (
         "# 违约损害赔偿范围的规范界定\n\n"
@@ -595,6 +633,10 @@ try:
         "## 一、违约损害赔偿的规范基准与裁判样本\n\n"
         "当前商事审判在适用赔偿规则时，缺乏清晰的规范抓手来区分一般损失与可得利益。在（2024）京01民终128号案中，法院于2024年3月15日认定《民法典》第584条确立的完全赔偿原则具有边界约束，并重申“损失赔偿额应当相当于因违约所造成的损失”[^1]。\n\n"
         "> 第五百八十四条 当事人一方不履行合同义务或者履行合同义务不符合约定，造成对方损失的，损失赔偿额应当相当于因违约所造成的损失，包括合同履行后可以获得的利益；但是，不得超过违约一方订立合同时预见到或者应当预见到的因违约可能造成的损失。\n\n"
+        "| 责任类型 | 核心条文 | 举证重点 |\n"
+        "|---|---|---|\n"
+        "| 直接损失 | 第584条 | 实际支出凭证 |\n"
+        "| 可得利益 | 第584条 | 可预见商业风险 |\n\n"
         "在具体分担上，一审法院判令甲公司赔偿10万元，乙公司赔偿20万元，且除法律另有规定外，违约方应当赔偿守约方经核实的可得利益损失[^2]。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元。\n\n"
         "## 二、义务强度区分与当事人程序权利\n\n"
         "依诚实信用原则，违约通知阶段甲公司应当履行及时披露义务，乙公司可以申请合理宽限期。该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。\n\n"
@@ -607,7 +649,7 @@ try:
     )
     fic_orig.write_text(fic_orig_text, encoding="utf-8")
 
-    # 32) 路径一：正常润色（去工程词、精炼语病，不改动法条/案号/金额/脚注位置/模态）→ 保真通过并成功导出 Word
+    # 32) 路径一：正常润色 → 双稿核对 ＋ 独立语义复核绑定 → gatecheck 全新原子导出 Word ＋ 四方绑定复验通过
     fic_rev_ok = tmp / "fic_rev_ok.md"
     fic_rev_ok.write_text(
         fic_orig_text.replace(
@@ -619,62 +661,62 @@ try:
         ),
         encoding="utf-8",
     )
+    rev_ok_json = _write_review(tmp / "rev_ok_semantic.json", fic_orig, fic_rev_ok)
     audit_ok = tmp / "audit_ok.md"
     docx_p1 = tmp / "path1_final.docx"
-    rc_f1, o_f1 = run([PY_MAIN, str(SCR / "fidelitycheck.py"), str(fic_orig), str(fic_rev_ok), "--report", str(audit_ok)])
-    rc_p1, _ = run([PY_MAIN, str(SCR / "papercheck.py"), str(fic_rev_ok)])
-    rc_c1, _ = run([PY_MAIN, str(SCR / "citecheck.py"), str(fic_rev_ok)])
-    rc_m1, _ = run([PY_MAIN, str(SCR / "md2docx.py"), str(fic_rev_ok), str(docx_p1)])
-    rc_d1, o_d1 = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p1)])
+    manifest_p1 = tmp / "path1_final.docx.manifest.json"
+    rc_g1, o_g1 = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_rev_ok), str(docx_p1),
+        "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--report", str(audit_ok),
+        "--min-chars", "200",
+    ])
+    rc_vd1, o_vd1 = run([PY_MAIN, str(SCR / "gatecheck.py"), "--verify-delivery", str(manifest_p1)])
     check(
-        "P9.4 路径一：虚构稿件正常润色双稿保真通过并导出完整 Word",
-        rc_f1 == 0 and rc_p1 == 0 and rc_c1 == 0 and rc_m1 == 0 and rc_d1 == 0
-        and audit_ok.is_file() and "保留合规润色 2 段" in o_f1 and "四要件齐备" in o_d1,
-        o_f1[-120:] if rc_f1 != 0 else "",
+        "P9.4/P9.5 路径一：正常润色经语义复核绑定全新原子导出 Word 且四方校验通过",
+        rc_g1 == 0 and rc_vd1 == 0 and docx_p1.is_file() and manifest_p1.is_file()
+        and audit_ok.is_file() and "正式交付放行通过" in o_g1 and "四方 SHA-256 绑定校验通过" in o_vd1,
+        o_g1[-160:] if rc_g1 != 0 else "",
     )
 
-    # 33) 路径二：拦截「应当」改「可以」、金额互换（词频相同）、脚注挪到别句（数量与升序相同）、同段模态互换
+    # 33) 路径二：拦截「应当→可以」、金额互换、脚注挪句、同段模态互换及「除法律另有规定外→除合同另有约定外」
     fic_rev_bad = tmp / "fic_rev_bad.md"
     fic_rev_bad.write_text(
         fic_orig_text
-        # 1) 金额互换：10万元与20万元对调（全文词频完全一致）
         .replace("甲公司赔偿10万元，乙公司赔偿20万元", "甲公司赔偿20万元，乙公司赔偿10万元")
-        # 2) 「应当」改成「可以」
-        .replace("违约方应当赔偿守约方经核实的可得利益损失[^2]。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元。",
-                 "违约方可以赔偿守约方经核实的可得利益损失。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元[^2]。")
-        # 3) 同段「应当」与「可以」互换（词频相同但对象相反）
+        .replace("除法律另有规定外，违约方应当赔偿守约方经核实的可得利益损失[^2]。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元。",
+                 "除合同另有约定外，违约方可以赔偿守约方经核实的可得利益损失。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元[^2]。")
         .replace("甲公司应当履行及时披露义务，乙公司可以申请合理宽限期。",
                  "甲公司可以履行及时披露义务，乙公司应当申请合理宽限期。"),
         encoding="utf-8",
     )
     rc_f2, o_f2 = run([PY_MAIN, str(SCR / "fidelitycheck.py"), str(fic_orig), str(fic_rev_bad)])
     check(
-        "P9.4 路径二：拦截「应当→可以」、金额互换、脚注挪句与同段模态互换",
+        "P9.4 路径二：拦截「应当→可以」、金额互换、脚注挪句、模态互换与例外来源偷换",
         rc_f2 != 0
         and "AMOUNT_MISMATCH" in o_f2
         and "MODALITY_DRIFT" in o_f2
-        and "FOOTNOTE_POSITION_SHIFT" in o_f2,
+        and "FOOTNOTE_POSITION_SHIFT" in o_f2
+        and "EXCEPTION_DRIFT" in o_f2,
         o_f2[-180:] if rc_f2 == 0 else "",
     )
 
-    # 34) 路径三：混合稿件（好润色段 + 机械错误段 + AI 标记语义存疑段 + 段落数不对齐整节）自动回退并继续交付整篇 Word
+    # 34) 路径三：混合稿件（好润色段 + 错误段 + 存疑段 + 不对齐整节）局部回退后重审绑定并由 gatecheck 交付整篇 Word
     fic_rev_mix = tmp / "fic_rev_mix.md"
     fic_rev_mix.write_text(
         fic_orig_text
-        # 好润色段（应保留）
         .replace(
             "当前商事审判在适用赔偿规则时，缺乏清晰的规范抓手来区分一般损失与可得利益。",
             "商事审判适用赔偿规则时，尚缺明确标准以区分直接损失与可得利益。",
         )
-        # 机械错误段（金额互换 + 应当改可以，应自动回退）
         .replace("甲公司赔偿10万元，乙公司赔偿20万元", "甲公司赔偿20万元，乙公司赔偿10万元")
         .replace("违约方应当赔偿守约方", "违约方可以赔偿守约方")
-        # 第二节合并为一段（段落数不对齐，应自动整节回退）
         .replace(
             "该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。\n\n守约方主张可得利益时",
             "该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。守约方主张可得利益时",
         )
-        # 结语段（模拟 AI 语义复核认为结论表述可能存疑，主动传 --rollback-blocks B12 回退）
         .replace(
             "商事违约责任的司法认定归根结底在于实现交易安全与责任可预期之间的衡平。",
             "商事违约责任的司法认定重在兼顾效率优先与灵活裁量。",
@@ -688,56 +730,185 @@ try:
         PY_MAIN, str(SCR / "fidelitycheck.py"),
         str(fic_orig), str(fic_rev_mix),
         "--auto-rollback",
-        "--rollback-blocks", "B12",
+        "--rollback-blocks", "B13",
         "--out", str(fic_recovered),
         "--report", str(audit_rb),
     ])
     rec_text = fic_recovered.read_text(encoding="utf-8") if fic_recovered.is_file() else ""
-    rc_p3, o_p3 = run([PY_MAIN, str(SCR / "papercheck.py"), str(fic_recovered)])
-    rc_c3, o_c3 = run([PY_MAIN, str(SCR / "citecheck.py"), str(fic_recovered)])
-    rc_m3, o_m3 = run([PY_MAIN, str(SCR / "md2docx.py"), str(fic_recovered), str(docx_p3)])
-    rc_d3, o_d3 = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p3)])
+    rev_p3_json = _write_review(tmp / "rev_p3_semantic.json", fic_orig, fic_recovered)
+    rc_g3, o_g3 = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_recovered), str(docx_p3),
+        "--original", str(fic_orig),
+        "--review", str(rev_p3_json),
+        "--min-chars", "200",
+    ])
+    rc_vd3, _ = run([PY_MAIN, str(SCR / "gatecheck.py"), "--verify-delivery", str(tmp / "path3_final.docx.manifest.json")])
     check(
-        "P9.4 路径三：错误段、存疑段与不对齐整节自动回退、保留好润色并交付完整 Word",
-        rc_f3 == 0 and rc_p3 == 0 and rc_c3 == 0 and rc_m3 == 0 and rc_d3 == 0
+        "P9.4/P9.5 路径三：局部回退后重审绑定并由 gatecheck 原子交付整篇 Word",
+        rc_f3 == 0 and rc_g3 == 0 and rc_vd3 == 0
         and "尚缺明确标准以区分直接损失与可得利益" in rec_text
         and "甲公司赔偿10万元，乙公司赔偿20万元" in rec_text
         and "违约方应当赔偿守约方" in rec_text
         and "守约方主张可得利益时" in rec_text
         and "实现交易安全与责任可预期之间的衡平" in rec_text
-        and audit_rb.is_file()
-        and "四要件齐备" in o_d3,
-        f"f3={rc_f3} p3={rc_p3} c3={rc_c3} m3={rc_m3} d3={rc_d3} {o_p3[-80:] if rc_p3 else ''}",
+        and audit_rb.is_file(),
+        f"f3={rc_f3} g3={rc_g3} vd3={rc_vd3} {o_g3[-120:] if rc_g3 else ''}",
     )
 
-    # 35) 高回退比例提醒：路径三回退段数超过 50% 时必须输出 [高回退提示]（仍退出 0）
+    # 35) 高回退比例提醒：路径三回退段数超过 50% 时输出 [高回退提示]（仍退出 0）
     check(
         "P9.4 高回退提醒：回退超 50% 输出极简提示并写入校对记录",
         rc_f3 == 0 and "[高回退提示]" in o_f3 and "高回退提示" in audit_rb.read_text(encoding="utf-8"),
     )
 
-    # 36) P9.5 一键总检入口 gatecheck.py：正向 6 项全过 & 单项缺陷（残留半角引号）即硬阻断
-    rc_gc_ok, o_gc_ok = run([
+    # 36) 逆向（新版 Markdown 配旧 Word）：docxcheck --source-md 与 gatecheck --verify-existing-docx 必须拦住
+    old_docx = tmp / "old_from_orig.docx"
+    run([PY_MAIN, str(SCR / "md2docx.py"), str(fic_orig), str(old_docx)])
+    rc_old_w, o_old_w = run([
         PY_MAIN, str(SCR / "gatecheck.py"),
-        str(fic_rev_ok), str(docx_p1),
+        str(fic_rev_ok), str(old_docx),
         "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--verify-existing-docx",
         "--min-chars", "200",
     ])
+    check(
+        "P9.5 逆向：新版 Markdown 配旧 Word 必须拦截（核对正文/表格/脚注/引用位置）",
+        rc_old_w != 0 and "DOCX_BODY_MISMATCH" in o_old_w,
+        o_old_w[-140:] if rc_old_w == 0 else "",
+    )
+
+    # 37) 逆向（表格单元格与脚注引用位置改动）：docxcheck --source-md 精准拦住表格不一致与脚注偏移
+    fic_tbl_diff = tmp / "fic_tbl_diff.md"
+    fic_tbl_diff.write_text(fic_rev_ok.read_text(encoding="utf-8").replace("实际支出凭证", "实际付款凭证"), encoding="utf-8")
+    rc_td, o_td = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p1), "--source-md", str(fic_tbl_diff)])
+    fic_fnpos_diff = tmp / "fic_fnpos_diff.md"
+    fic_fnpos_diff.write_text(
+        fic_rev_ok.read_text(encoding="utf-8").replace("可得利益损失[^2]。与此同时", "可得利益损失。与此同时[^2]"),
+        encoding="utf-8",
+    )
+    rc_fp, o_fp = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p1), "--source-md", str(fic_fnpos_diff)])
+    check(
+        "P9.5 逆向：docxcheck --source-md 精准拦截表格内容偏差与脚注引用位置偏差",
+        rc_td != 0 and "DOCX_TABLE_MISMATCH" in o_td and rc_fp != 0 and "DOCX_FOOTNOTE_POS_MISMATCH" in o_fp,
+    )
+
+    # 38) 逆向（没传原稿 / 原稿不可读 / 缺语义复核记录）：必须全部拦住
+    rc_no_orig, o_no_orig = run([
+        PY_MAIN, str(SCR / "gatecheck.py"), str(fic_rev_ok), str(tmp / "no_orig.docx"),
+        "--review", str(rev_ok_json), "--min-chars", "200",
+    ])
+    rc_miss_orig, o_miss_orig = run([
+        PY_MAIN, str(SCR / "gatecheck.py"), str(fic_rev_ok), str(tmp / "miss_orig.docx"),
+        "--original", str(tmp / "nonexistent_orig.md"), "--review", str(rev_ok_json), "--min-chars", "200",
+    ])
+    rc_no_rev, o_no_rev = run([
+        PY_MAIN, str(SCR / "gatecheck.py"), str(fic_rev_ok), str(tmp / "no_rev.docx"),
+        "--original", str(fic_orig), "--min-chars", "200",
+    ])
+    check(
+        "P9.5 逆向：没传原稿、原稿不可读或缺少语义复核记录均阻断放行",
+        rc_no_orig != 0 and "必须传入 --original" in o_no_orig
+        and rc_miss_orig != 0 and "原稿不存在" in o_miss_orig
+        and rc_no_rev != 0 and "必须传入 --review" in o_no_rev,
+    )
+
+    # 39) 逆向（复核后又改稿）：必须拦住，且原稿与上次已合格的 Word 均原封不动
+    good_docx_sha_before = _sha(docx_p1)
+    orig_sha_before = _sha(fic_orig)
+    fic_post_edit = tmp / "fic_post_edit.md"
+    fic_post_edit.write_text(
+        fic_rev_ok.read_text(encoding="utf-8").replace("尚缺明确标准", "仍缺统一标准"),
+        encoding="utf-8",
+    )
+    rc_stale, o_stale = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_post_edit), str(docx_p1),
+        "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--min-chars", "200",
+    ])
+    check(
+        "P9.5 逆向：复核后又改稿立即阻断，且失败不动原稿和上次合格 Word",
+        rc_stale != 0 and "已过期" in o_stale
+        and _sha(docx_p1) == good_docx_sha_before
+        and _sha(fic_orig) == orig_sha_before,
+        o_stale[-140:] if rc_stale == 0 else "",
+    )
+
+    # 40) 逆向（验完后换 Word）：--verify-delivery 必须拦截
+    docx_swapped = tmp / "path1_swap_test.docx"
+    manifest_swapped = tmp / "path1_swap_test.docx.manifest.json"
+    rc_sw_init, _ = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_rev_ok), str(docx_swapped),
+        "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--min-chars", "200",
+    ])
+    shutil.copy2(old_docx, docx_swapped)
+    rc_sw_chk, o_sw_chk = run([PY_MAIN, str(SCR / "gatecheck.py"), "--verify-delivery", str(manifest_swapped)])
+    check(
+        "P9.5 逆向：验完后替换交付 Word 必须被四方绑定校验拦截",
+        rc_sw_init == 0 and rc_sw_chk != 0 and "DOCX_TAMPERED_OR_REPLACED" in o_sw_chk,
+    )
+
+    # 41) 逆向（输出指向原稿：相对路径写法 + 硬链接指向同一物理文件）：全部拒绝且原稿毫发无伤
+    sub_dir = tmp / "nested"
+    sub_dir.mkdir(exist_ok=True)
+    rel_to_orig = sub_dir / ".." / "fic_orig.md"
+    hardlink_orig = tmp / "hardlink_to_orig.md"
+    os.link(fic_orig, hardlink_orig)
+    rc_same_rel, o_same_rel = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_rev_ok), str(rel_to_orig),
+        "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--min-chars", "200",
+    ])
+    rc_same_hl_gc, o_same_hl_gc = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_rev_ok), str(hardlink_orig),
+        "--original", str(fic_orig),
+        "--review", str(rev_ok_json),
+        "--min-chars", "200",
+    ])
+    rc_same_hl_fc, _ = run([
+        PY_MAIN, str(SCR / "fidelitycheck.py"),
+        str(fic_orig), str(fic_rev_mix),
+        "--auto-rollback", "--out", str(hardlink_orig),
+    ])
+    rc_same_hl_md, _ = run([
+        PY_MAIN, str(SCR / "md2docx.py"),
+        str(fic_rev_ok), str(hardlink_orig),
+        "--original", str(fic_orig),
+    ])
+    check(
+        "P9.4/P9.5 安全：输出通过相对路径或硬链接指向原稿一律拒绝且原稿零改动",
+        rc_same_rel != 0 and "同一物理文件" in o_same_rel
+        and rc_same_hl_gc != 0 and "同一物理文件" in o_same_hl_gc
+        and rc_same_hl_fc != 0 and rc_same_hl_md != 0
+        and _sha(fic_orig) == orig_sha_before,
+    )
+
+    # 42) 逆向（单项 Markdown 缺陷如残留半角引号）：gatecheck 阻断导出且不动上次合格 Word
     fic_bad_q = tmp / "fic_bad_quote.md"
     fic_bad_q.write_text(
         fic_rev_ok.read_text(encoding="utf-8").replace("尚缺明确标准", '尚缺"明确标准"'),
         encoding="utf-8",
     )
+    rev_badq_json = _write_review(tmp / "rev_badq.json", fic_orig, fic_bad_q)
     rc_gc_fail, o_gc_fail = run([
         PY_MAIN, str(SCR / "gatecheck.py"),
         str(fic_bad_q), str(docx_p1),
         "--original", str(fic_orig),
+        "--review", str(rev_badq_json),
         "--min-chars", "200",
     ])
     check(
-        "P9.5 gatecheck.py 一键 6 项串联总检：正向全绿且单项缺陷即硬阻断",
-        rc_gc_ok == 0 and "全部 6 项机械门控通过" in o_gc_ok
-        and rc_gc_fail != 0 and "[FAIL] 5. 中文引号核查" in o_gc_fail,
+        "P9.5 逆向：单项缺陷（残留半角引号）阻断原子导出且不动上次合格 Word",
+        rc_gc_fail != 0 and "[FAIL] 5. 中文引号核查" in o_gc_fail and _sha(docx_p1) == good_docx_sha_before,
     )
 
 finally:
