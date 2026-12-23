@@ -115,13 +115,13 @@ check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS
 
 need_scripts = [
     "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "cnki_preflight",
-    "mdconvert", "pdfpages", "papercheck", "citecheck", "fidelitycheck", "aicheck",
+    "mdconvert", "pdfpages", "papercheck", "citecheck", "fidelitycheck", "gatecheck",
     "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
-found_scripts = {p.stem for p in SCR.glob("*.py")}
+found_scripts = {p.stem for p in SCR.glob("*.py") if not p.name.startswith("_")}
 check(
-    "16 个核心脚本随包分发",
-    set(need_scripts) <= found_scripts,
+    "16 个核心脚本与内部共享模块 _md_utils 随包分发",
+    set(need_scripts) <= found_scripts and (SCR / "_md_utils.py").is_file(),
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
 
@@ -530,70 +530,59 @@ try:
     rc_mg, o_mg = run([PY_MAIN, "-c", merge_code])
     check("知网 MCP：客户端配置安全合并、保留原有服务与防覆盖机制正常", rc_mg == 0 and "OK" in o_mg, o_mg[-120:] if rc_mg != 0 else "")
 
-    # 29) P9.4 aicheck 正向防误报：跳过法条块引用 >、直引引号、脚注定义区与纯数值表
-    ai_clean = tmp / "ai_clean.md"
-    ai_clean.write_text(
-        "# 审判独立与司法管理\n\n"
-        "权利与义务的法定分配须以实定法为基点。原文曾提到“制度抓手仍显不足”[^1]。\n\n"
-        "> 第十条 原条文块引用示例：即使条文或引语含抓手、侧重于、仍显不足也不得误报。\n\n"
-        "| 模型变量 | 系数 | 标准误 | p值 | 样本量 |\n"
-        "|---|---|---|---|---|\n"
-        "| 结案率 | 0.42 | 0.11 | 0.001 | 1200 |\n"
-        "| 改判率 | -0.18 | 0.07 | 0.012 | 1200 |\n"
-        "| 调解率 | 0.09 | 0.05 | 0.084 | 1200 |\n\n"
-        "## 脚注\n\n"
-        "[^1]: 参见张三：《论制度抓手与赋能闭环》，载《法学》2024年第1期，第12页。\n",
-        encoding="utf-8",
-    )
-    rc_ac, o_ac = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_clean), "--strict"])
+    # 29) 漏洞回归：fixquotes --check 必须拦截成对残留的半角直引号（不再假通过）
+    fq_ascii = tmp / "ascii_quotes.md"
+    fq_ascii.write_text('# 标题\n\n正文误留了成对半角直引号 "司法管理" 与正常弯引号“审判独立”。\n', encoding="utf-8")
+    rc_fqa_chk, o_fqa_chk = run([PY_MAIN, str(SCR / "fixquotes.py"), str(fq_ascii), "--check"])
+    rc_fqa_fix, _ = run([PY_MAIN, str(SCR / "fixquotes.py"), str(fq_ascii)])
+    rc_fqa_after, _ = run([PY_MAIN, str(SCR / "fixquotes.py"), str(fq_ascii), "--check"])
     check(
-        "P9.4 aicheck 正向防误报（跳过法条块引用/直引/脚注/数值表）",
-        rc_ac == 0 and "数值/参数表 1 张" in o_ac and "未检出上述高危" in o_ac,
-        o_ac[-120:] if rc_ac != 0 else "",
+        "回归：fixquotes --check 拦截成对半角直引号，修复后转绿",
+        rc_fqa_chk != 0 and "未转换的半角双引号" in o_fqa_chk and rc_fqa_fix == 0 and rc_fqa_after == 0,
     )
 
-    # 30) P9.4 aicheck 默认提示（退出码 0）与 --strict 硬拦截（检出双黑名单/双破折号/英文被动/高危总结大表）
-    ai_dirty = tmp / "ai_dirty.md"
-    ai_dirty.write_text(
-        "# 考核机制检视\n\n"
-        "当前考核制度的闭环落地仍显不足，对疑难案件所蕴含的裁判难度在较大程度上难以衡量。"
-        "这一边界——制度与实践之间存在张力——需要被清醒认识。具体表现在以下三个方面：\n\n"
-        "| 审查领域 | 实务典型失范形态 | 规范后果说明 |\n"
-        "|---|---|---|\n"
-        "| 指标设定 | 规则供给不足、指标权重失衡、异议救济缺位、问责泛化倾向 | 各级法院普遍把数量指标直接挂钩评优晋升，导致一线承办法官被迫回避疑难复杂案件 |\n"
-        "| 绩效运用 | 行政干预隐性化、考核周期碎片化、申诉渠道形式化、结果公开不足 | 考核结果缺乏正当程序审查机制，使得原本属于司法管理事务的评价异化为个案施压手段 |\n",
+    # 30) papercheck 纯法学语言校对提示（跳过块引用/直引/脚注防误报，检出正文硬禁用词/工程黑话/英文被动且仅提示不硬拦）
+    base_clean_sample = SAMPLE_MD.read_text(encoding="utf-8").replace("在法学场域的落地", "在法学场域的应用")
+    pc_hint_clean = tmp / "pc_hint_clean.md"
+    pc_hint_clean.write_text(
+        base_clean_sample.replace(
+            "## 一、",
+            "> 原条文块引用含抓手、界分与需要被认识均不得误报。\n\n## 一、",
+            1,
+        ),
         encoding="utf-8",
     )
-    rc_ad_warn, o_ad_warn = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_dirty)])
-    rc_ad_strict, o_ad_strict = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_dirty), "--strict"])
+    rc_phc, o_phc = run([PY_MAIN, str(SCR / "papercheck.py"), str(pc_hint_clean)])
+    pc_hint_hit = tmp / "pc_hint_hit.md"
+    pc_hint_hit.write_text(
+        base_clean_sample.replace(
+            "自动化辅助写作",
+            "通过制度抓手与概念界分进行讨论，这一边界需要被清醒认识，自动化辅助写作",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    rc_phh, o_phh = run([PY_MAIN, str(SCR / "papercheck.py"), str(pc_hint_hit)])
     check(
-        "P9.4 aicheck 默认提示退出0且 --strict 硬拦双黑名单/英文被动/高危文字大表",
-        rc_ad_warn == 0
-        and rc_ad_strict != 0
-        and "工程黑话与空泛套词：2 处" in o_ad_strict
-        and "现代 LLM 优雅润色陷阱词（知网高 AI 风险）：3 处" in o_ad_strict
-        and "英文直译双破折号" in o_ad_strict
-        and "英文被动腔" in o_ad_strict
-        and "高危文字总结大表" in o_ad_strict,
-        o_ad_strict[-160:] if not (rc_ad_warn == 0 and rc_ad_strict != 0) else "",
+        "papercheck 纯法学语言提示：跳过块引用零误报、正文命中仅提示退出0",
+        rc_phc == 0 and "语言校对提示（硬禁用词/工程黑话/英文被动双破折号）：无" in o_phc
+        and rc_phh == 0 and "硬禁用词 1 处" in o_phh and "工程黑话 1 处" in o_phh and "英文被动/双破折号 1 处" in o_phh,
     )
 
-    # 31) P9.4 aicheck 回归：自然平实改写后的 ≥150 字法学对比表可通过 --strict
-    ai_fixed_tbl = tmp / "ai_fixed_table.md"
-    ai_fixed_tbl.write_text(
-        "# 考核机制检视\n\n"
-        "现行考核规则与法官依法独立审理之间的张力须予清晰界定。\n\n"
-        "| 审查领域 | 实务典型情形 | 规范后果 |\n"
-        "|---|---|---|\n"
-        "| 指标设定 | 上位法依据偏少，数量指标所占权重过高，且各地尚未建立统一的繁简分流折算办法 | 一线承办法官面对疑难复杂案件时容易因周期拉长而在年度考评中处于不利位置 |\n"
-        "| 绩效运用 | 考核结果直接与评优晋升挂钩，但缺乏独立的异议复核程序和说明理由义务 | 原本属于内部行政管理的绩效评价可能反向传导至个案裁判，影响法官独立判断 |\n",
+    # 31) HTML 注释剥离回归：<!-- parties: 2024 甲公司 --> 不触发 citecheck 空格误报、不泄露进 Word
+    cmt_md = tmp / "comment_safe.md"
+    cmt_md.write_text(
+        "<!-- parties: 甲公司 2024 年记录, 乙公司 -->\n\n"
+        + SAMPLE_MD.read_text(encoding="utf-8").replace("自动化辅助写作", "自动化辅助写作<!-- 行内备注 2024 -->", 1),
         encoding="utf-8",
     )
-    rc_aft, o_aft = run([PY_MAIN, str(SCR / "aicheck.py"), str(ai_fixed_tbl), "--strict"])
+    cmt_docx = tmp / "comment_safe.docx"
+    rc_cc_cmt, _ = run([PY_MAIN, str(SCR / "citecheck.py"), str(cmt_md)])
+    rc_md_cmt, _ = run([PY_MAIN, str(SCR / "md2docx.py"), str(cmt_md), str(cmt_docx)])
+    rc_dc_cmt, _ = run([PY_MAIN, str(SCR / "docxcheck.py"), str(cmt_docx)])
     check(
-        "回归：aicheck --strict 放行已打破四字格排比的平实法学对比表",
-        rc_aft == 0 and "已人工平实化" in o_aft,
-        o_aft[-120:] if rc_aft != 0 else "",
+        "回归：HTML 注释不触发 citecheck 误报且导出 Word 零泄露",
+        rc_cc_cmt == 0 and rc_md_cmt == 0 and rc_dc_cmt == 0,
     )
 
     # 32-34) P9.4 双稿内容保真核对与自动回退三条完整路径（使用虚构法学论文稿件）
@@ -719,6 +708,36 @@ try:
         and audit_rb.is_file()
         and "四要件齐备" in o_d3,
         f"f3={rc_f3} p3={rc_p3} c3={rc_c3} m3={rc_m3} d3={rc_d3} {o_p3[-80:] if rc_p3 else ''}",
+    )
+
+    # 35) 高回退比例提醒：路径三回退段数超过 50% 时必须输出 [高回退提示]（仍退出 0）
+    check(
+        "P9.4 高回退提醒：回退超 50% 输出极简提示并写入校对记录",
+        rc_f3 == 0 and "[高回退提示]" in o_f3 and "高回退提示" in audit_rb.read_text(encoding="utf-8"),
+    )
+
+    # 36) P9.5 一键总检入口 gatecheck.py：正向 6 项全过 & 单项缺陷（残留半角引号）即硬阻断
+    rc_gc_ok, o_gc_ok = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_rev_ok), str(docx_p1),
+        "--original", str(fic_orig),
+        "--min-chars", "200",
+    ])
+    fic_bad_q = tmp / "fic_bad_quote.md"
+    fic_bad_q.write_text(
+        fic_rev_ok.read_text(encoding="utf-8").replace("尚缺明确标准", '尚缺"明确标准"'),
+        encoding="utf-8",
+    )
+    rc_gc_fail, o_gc_fail = run([
+        PY_MAIN, str(SCR / "gatecheck.py"),
+        str(fic_bad_q), str(docx_p1),
+        "--original", str(fic_orig),
+        "--min-chars", "200",
+    ])
+    check(
+        "P9.5 gatecheck.py 一键 6 项串联总检：正向全绿且单项缺陷即硬阻断",
+        rc_gc_ok == 0 and "全部 6 项机械门控通过" in o_gc_ok
+        and rc_gc_fail != 0 and "[FAIL] 5. 中文引号核查" in o_gc_fail,
     )
 
 finally:

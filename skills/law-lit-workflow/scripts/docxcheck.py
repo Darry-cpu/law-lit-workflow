@@ -17,7 +17,7 @@ import docx
 from docx.shared import RGBColor
 
 ALLOWED_BOLD_LABELS = ("摘要：", "关键词：")
-MD_LEAK_RE = re.compile(r"(\*\*|####\s|\[\^\d+\])")
+MD_LEAK_RE = re.compile(r"(\*\*|####\s|\[\^\d+\]|\[[^\]]+\]\(https?://[^)]+\)|<!--)")
 
 
 def main() -> int:

@@ -1,43 +1,37 @@
 # 多技能冲突裁决与配套技能降级矩阵（按需参考）
 
-本工作流编排十余个学术写作与法学专项 Skill。为彻底消除多技能指令打架，所有冲突一律按以下 **12 条终局裁决** 执行；当外部用户的环境中缺少部分可选配套 Skill 时，按文末降级矩阵平滑降级。
+本工作流编排多项学术写作与法学专项 Skill。跨技能规则冲突一律按以下 **12 条终局裁决** 执行；缺少外部配套 Skill 时按文末矩阵平滑降级。
 
 ---
 
 ## 一、12 条终局冲突裁决
 
-1. **默认引注体例优先级**：`csl-citation`（《法学引注手册》第二版 + 脚本）**绝对优先于** `writing-law` 中的旧示例以及 `literature-review` 中的 GB/T 7714 顺序编码制。
-2. **中文库检索权限**：`literature-review` 中「AI 不能直接搜中文库」的旧限制已被 `cnki-mcp` 实证推翻——检索执行一律以本技能 P1 为准；从 `literature-review` 仅取其文献综合方法、`evidence-claim map` 与综述四段式结构。
-3. **规划与起点门控分工**：`brainstorming-research` 管 P0 选题对话确认与「未获确认不写正文」起点门控；`paper-orchestration` 管 P7 整篇论文线的阶段划分、任务包与多代理分章门控；二者前后衔接、互不覆盖。
-4. **精读维度适配**：`paper-reading` 的 9 维框架在法学场景按 P4 映射使用（Q5 实验设计 → 论证支撑体系；Q9 反直觉/表格扫描 → 论证薄弱点扫描）；「忠实原文、无则写无、禁止臆测」与 `humanities-thesis` R1–R3 完全同向。
-5. **用户指定投稿期刊体例最高优先（覆盖第 1 条）**：用户提供目标期刊《引注体例》时，一律以期刊体例为准，并通过 `scripts/citecheck.py`（支持 `--style`、`--max-repeat`、`--allow-abbrev`）执行机械核查。典型期刊自创规则包括：投稿禁用「前注X」略写、同一文献重复引用 ≤3 次、非直引加「参见」而直引不加、句中字词直引注号紧接后引号置于句读之前、集刊标主编与出版社及年份、外籍作者加国籍括号。
-6. **写作表达力度与去 AI 味分工**：
-   - `anti-defensive-writing` 在 **P7 起草/修改时** 生效，管**表达力度与限定取舍**（对应其英文原版章节 `## Core Rule`、`## Preserve Necessary Precision`、`## Detection Checklist`、`## Discouraged Patterns`、`## Final Pass`）：删去不增加准确性的示弱免责与叠床架屋的对冲词，围绕核心贡献组织主线；实质性适用边界与方法局限必须保留并归入方法/讨论/局限部分。
-   - **证据完整性与法学对立学说并列** 由本技能 P7 硬约束直接兜底：重要主张必须有证据链，通说与有力反对说、不利判例与法条必须正面回应（P6 的 `【争议】` 项），绝不借「不示弱」单方隐瞒。
-   - `writing-law` 管**法学教义学/规范分析文体**。
-   - `legal-paper-framework-humanizer-zh` 在 **P9.4 成稿后** 统一执行系统性四层去 AI 味并输出三栏报告 + 语义不变量记录，起草阶段不提前做以免打断论证。
-7. **首尾结构与结论铁律协调**：`law-paper-opening-ending` 管引言五步漏斗、结语三段式及首尾锚点成对回收。注意两点：①结语段内行文中的「第一，……；第二，……」连接词不等于列表分点，但结语整体**必须保持一至两段连贯自然段，严禁使用列表项或小标题分点罗列**，且严禁与摘要/正文出现大段字面雷同（P7 结论铁律优先于模板套话）；②文献批评的缺憾须具体可辩护且由后文逐一填补。
-8. **人称与自限句覆盖规则**：本技能 P7 第四条**覆盖** `law-paper-opening-ending` 中的「谦辞固定搭配」与「必补客套自限句」——「本文认为／笔者认为」等观点宣告式第一人称全篇正文 ≤3 处（改为无人称判断），「如有不妥，敬请批评指正／不揣浅陋」等纯客套语**零容忍**，全文自限句最多一句且必须指向具体研究切面。
-9. **摘要与关键词唯一权威**：以 `law-abstract-writing` 为准——四步公式（规范/司法难题 → 研究方法 → 核心分析思路 → 结论与建议）、**零自我指称禁语铁律**（摘要中严禁出现「本文／作者／笔者／文章／本研究／本论文／文中／研究表明」，覆盖开头路标句例外）、期刊论文 300～400 字（学位论文 `--thesis` 300～500 字）、关键词 3～5 个中文分号分隔且均可从摘要溯源。与 `humanities-thesis` 摘要模板冲突时一律听本条，`scripts/papercheck.py` 强制拦截。
-10. **论证结构骨架与人工质检**：P7 第六、七条（规范位阶顺位、目的役使原则、段首亮论断定理、学术对仗实质标题）管论证骨架；P9.5 的「四问回头看」与「投稿前五查」属人工/深度结构质检，**不得以机械脚本通过为由省略**。
-11. **实证论文线权威约束**：P7 线 C 以 `legal-empirical-research-agent` 为权威约束层（经验化因果重构、理论-本土情境契合度检查、分析框架三自检、选择偏差声明、「文本未提及 ≠ 客观不存在」、代理变量误差披露、双人编码 Cohen's kappa ≥ 0.7、方法前提核查与至少一种稳健性检验），统计呈现配合 `statistical-analysis`，成稿同样须过 P9.5 全部门控。
-12. **P9.4 内容保真、自动回退与静默交付裁决**：P9.4 只做内容保真与法学语言校对（不加针对检测器的规则），**内容保真绝对优先于措辞美化**。必须以原稿与改稿双稿比对（`scripts/fidelitycheck.py` ＋ 上下文语义复核，严禁以单稿 `aicheck.py` 代替或凭词频相同放行）为门控；发现差异自行修复并重查，拿不准是否等义、无法对齐或重试仍不过的句/段/整节一律自动回退为原稿，不得为了过检删内容；正常仅交付最终复核版 Word，检查记录留存工作目录，仅在自动修复与回退均无法解决的交付阻塞时才中断并向用户说明缺口。详规见 `references/polish-and-fidelity-guide.md`。
+1. **默认引注体例**：`csl-citation`（《法学引注手册》第二版）**绝对优先于** `writing-law` 旧示例与 `literature-review` 的 GB/T 7714 顺序编码制。
+2. **中文库检索权限**：`literature-review` 中「AI 不能搜中文库」的旧限制不适用；检索执行以本技能 P1 为准，从 `literature-review` 仅取文献综合方法、`evidence-claim map` 与综述四段式。
+3. **规划与门控分工**：`brainstorming-research` 管 P0 对话立项与起点门控；`paper-orchestration` 管 P7 整篇论文线分章任务包；二者前后衔接、互不覆盖。
+4. **精读维度适配**：`paper-reading` 9 维框架在法学中按 P4 映射（Q5 → 论证支撑体系；Q9 → 薄弱点扫描），「忠实原文、无则写无」与 `humanities-thesis` R1–R3 同向。
+5. **目标期刊体例最高优先（覆盖第 1 条）**：用户提供目标期刊《引注体例》时一律以期刊为准，通过 `scripts/citecheck.py`（`--style` / `--max-repeat` / `--allow-abbrev`）机械核查。
+6. **起草力度与校对分工**：P7 起草期由 `anti-defensive-writing` 管表达力度（去示弱套话、保留实质边界与反对说）＋ `writing-law` 管教义学文体；系统语言校对统一留到 P9.4 执行，避免起草期反复打断论证。
+7. **首尾与结论协调**：`law-paper-opening-ending` 管引言五步漏斗与结语首尾回收，但**P7 结论铁律（1–2 个连贯自然段、禁列表分点、禁与摘要/正文连续雷同）优先于模板套话**。
+8. **人称与客套覆盖**：P7 第四条**覆盖** `law-paper-opening-ending` 的谦辞与客套要求——观点宣告式第一人称正文 ≤3 处，纯客套语零容忍，自限句至多一句且指向具体切面。
+9. **摘要与关键词唯一权威**：唯一听 `law-abstract-writing`（四步公式、零自我指称禁语、期刊 300～400 字／学位 ≤500 字、3～5 个中文分号关键词且均可溯源），覆盖 `humanities-thesis` 摘要模板，由 `scripts/papercheck.py` 硬拦截。
+10. **机械校验与深度质检分工**：P9.5 的 `gatecheck.py` 六道机械门控与人工「四问回头看＋投稿前五查」互不替代，**不得以机械通过为由省略法条时点审计与案例核验**。
+11. **实证论文线权威约束**：P7 线 C 以 `legal-empirical-research-agent` 为权威约束层（选择偏差声明、缺失值不记 0、kappa ≥ 0.7、稳健性检验），配合 `statistical-analysis` 呈现表格，同样过 P9.5 全门控。
+12. **P9.4 内容保真、自动回退与静默交付裁决**：P9.4 只做内容保真与法学语言校对（不加针对检测器的规则），**内容保真绝对优先于措辞美化**。必须以 `scripts/fidelitycheck.py` 原/改双稿比对＋上下文语义复核为门控（绝不凭词频相同放行）；存疑、无法对齐或重试仍不过的句/段/整节自动回退为原稿，不得为过检删内容；正常仅交付最终 Word（回退超 50% 仅附一句极简说明，不贴差异表），仅遇自动修复/回退均无法解决的阻塞才中断并告知缺口。详规见 `references/polish-and-fidelity-guide.md`。
 
 ---
 
 ## 二、配套技能缺失时的平滑降级表
 
-本技能已将核心硬约束与机械校验脚本全部内嵌。当运行环境未安装某个外部配套 Skill 时，不得中断工作流，按以下规则降级执行：
-
-| 配套技能 | 所属阶段 | 未安装时的内嵌降级方案 |
+| 配套技能 | 阶段 | 未安装时的内嵌降级方案 |
 |---|---|---|
-| `brainstorming-research` / `humanities-thesis` | P0 / P7 | 直接按本技能 `## P0` 的对话确认规则与「选题四问过滤」逐项过筛，手工产出 `plan/` 三件套 |
-| `paper-reading` | P4 | 直接按本技能 `## P4` 的 9 维法学适配字段与页码原文回检规则生成精读卡 |
-| `multi-document-summarization` | P5 | 直接按「文档清单 → 共识表 → 冲突表（只标不判） → 跨文档洞见 → 研究缺口」五块产出 `synthesis/综合摘要.md` |
-| `literature-review` | P6 / P7 线 A | 直接按 `## P6` 字段表产出 `plan/evidence-map.md`，综述按「引言 → 主题研究现状 → 研究评述 → 空白与定位」四段式成文 |
-| `paper-orchestration` | P7 线 B | 主代理按 `plan/outline.md` 为每章生成任务包（核心命题/分配证据行/篇幅预算），分派子代理或经用户同意后逐章起草 |
-| `writing-law` / `anti-defensive-writing` / `law-paper-opening-ending` / `law-abstract-writing` | P7 | 核心规则已完整内嵌于 `SKILL.md` 的 `## P7` 七条通用约束，并由 `papercheck.py` 机械兜底 |
-| `legal-empirical-research-agent` / `statistical-analysis` | P7 线 C | 直接按 `SKILL.md` 线 C 的 7 步硬约束执行实证设计与稳健性报告 |
-| `csl-citation` | P8 | 按《法学引注手册（第二版）》标准格式著录脚注，并用本技能自带 `scripts/citecheck.py` 全量校验 |
-| `docx-official` | P9 | 直接使用本技能自带 `scripts/md2docx.py`（已内置中文字体四槽位、A4 页边距、三线表与原生页下注注入） |
-| `legal-paper-framework-humanizer-zh` | P9.4 | 直接按本技能 `references/polish-and-fidelity-guide.md` 执行克制语言校对，并跑通 `scripts/fidelitycheck.py` 双稿内容保真核对与自动回退闭环 |
+| `brainstorming-research` / `humanities-thesis` | P0 / P7 | 直接按 `SKILL.md` P0 对话澄清、选题四问与 `topic_redteam.py` 产出 `plan/` 四件套 |
+| `paper-reading` | P4 | 直接复制 `assets/reading-card-template.md` 按 9 维法学字段与 0 失配回检填卡 |
+| `multi-document-summarization` | P5 | 直接按「清单 → 共识 → 冲突（只标不判）→ 洞见 → 缺口」产出 `synthesis/综合摘要.md` |
+| `literature-review` | P6 / P7A | 复制 `assets/evidence-map-template.md` 产出证据映射表，综述按四段式成文 |
+| `paper-orchestration` | P7B | 主代理按 `plan/outline.md` 为每章生成任务包，分章起草 |
+| `writing-law` / `anti-defensive-writing` / `law-paper-opening-ending` / `law-abstract-writing` | P7 | 核心约束已内嵌于 `SKILL.md` P7 七条铁律，由 `papercheck.py` 机械兜底 |
+| `legal-empirical-research-agent` / `statistical-analysis` | P7C | 直接按 `SKILL.md` 线 C 六步硬约束执行实证设计与稳健性报告 |
+| `csl-citation` | P8 | 按《法学引注手册（第二版）》著录脚注并用 `scripts/citecheck.py` 校验 |
+| `docx-official` | P9 | 直接用 `scripts/md2docx.py` 注入四要件真页下注、三线表与中文学术版式 |
+| `legal-paper-framework-humanizer-zh` | P9.4 | 按 `references/polish-and-fidelity-guide.md` 执行克制语言校对，并跑通 `scripts/fidelitycheck.py` 双稿保真核对与自动回退闭环 |

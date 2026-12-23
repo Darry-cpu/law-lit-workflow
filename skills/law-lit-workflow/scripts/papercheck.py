@@ -14,9 +14,13 @@ import pathlib
 import re
 import sys
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _md_utils import split_body_and_footnotes as _shared_split, strip_html_comments
+
 MARK = re.compile(r"\[\^(\d+)\]")
-DEF_HEAD = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
-FOOTNOTE_HEADING = re.compile(r"^#{1,3}\s*(?:脚注|注释)\s*$")
 HAN = re.compile(r"[\u3007\u4e00-\u9fff]")
 
 ABSTRACT_LINE = re.compile(r"^\*\*\s*摘\s*要\s*[：:]?\s*\*\*\s*[：:]?\s*(.*)$")
@@ -37,6 +41,19 @@ ABSTRACT_FORBIDDEN = (
 # 纯客套语（零容忍）
 BOILERPLATE = ("批评指正", "如有不妥", "不揣浅陋", "乞正于方家", "祈请斧正")
 
+# 纯法学语言校对提示（跳过块引用 >、直引引号 “...” 与脚注区；仅提示不硬拦）
+LEGAL_HARD_FORBIDDEN = ("界分", "生成链条")
+ENGINEERING_JARGON = (
+    "抓手", "闭环", "赋能", "接口", "落地", "回填", "底盘", "工具箱",
+    "场景化", "颗粒度", "画像", "模块群", "矩阵", "作用边界", "聚合效应",
+    "内容供给", "聚焦于", "夯实", "助推", "掣肘", "共建共管",
+    "深度与广度", "纵向延伸", "横向扩展",
+)
+DOUBLE_DASH_RE = re.compile(r"——[^。\n]{2,40}——")
+ENGLISH_PASSIVE_RE = re.compile(r"(?:需要被|应当被|必须被|值得被)[\u4e00-\u9fff]{2,8}")
+QUOTE_SPAN_RE = re.compile(r"“[^”\n]*”")
+CODE_SPAN_RE = re.compile(r"`[^`]*`")
+
 
 def to_zh(s: str) -> str:
     """去掉脚注标记与非汉字数字字符，只留可比对的正文内容。"""
@@ -46,50 +63,37 @@ def to_zh(s: str) -> str:
 
 def split_body_and_footnotes(text: str) -> tuple[list[str], dict[int, str], list[int]]:
     """剥离正文行与脚注定义（兼容有无 '## 脚注/注释' 标题及多行缩进续行）。"""
-    lines = text.splitlines()
-    body_lines: list[str] = []
-    defs: dict[int, str] = {}
-    dup_defs: list[int] = []
-
-    in_fn_section = False
-    cur_id: int | None = None
-    cur_buf: list[str] = []
-
-    def flush() -> None:
-        nonlocal cur_id, cur_buf
-        if cur_id is not None:
-            if cur_id in defs:
-                dup_defs.append(cur_id)
-            defs[cur_id] = " ".join(x.strip() for x in cur_buf if x.strip()).strip()
-            cur_id = None
-            cur_buf = []
-
-    for line in lines:
-        if FOOTNOTE_HEADING.match(line.strip()):
-            flush()
-            in_fn_section = True
-            continue
-        m = DEF_HEAD.match(line)
-        if m:
-            flush()
-            cur_id = int(m.group(1))
-            cur_buf = [m.group(2)]
-            continue
-        if cur_id is not None:
-            if line.startswith(("  ", "\t")):
-                cur_buf.append(line)
-                continue
-            if not line.strip():
-                flush()
-                if not in_fn_section:
-                    body_lines.append(line)
-                continue
-            flush()
-        if not in_fn_section:
-            body_lines.append(line)
-
-    flush()
+    body_lines, defs, dup_defs, _, _ = _shared_split(text)
     return body_lines, defs, dup_defs
+
+
+def scan_legal_language_hints(body_lines: list[str]) -> dict[str, list[str]]:
+    """扫描纯法学语言校对提示项（自动跳过块引用 >、直引引号、代码块与 HTML 注释）。"""
+    hard_hits: list[str] = []
+    jargon_hits: list[str] = []
+    syntax_hits: list[str] = []
+    in_fence = False
+
+    for line in body_lines:
+        st = line.strip()
+        if st.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not st or st.startswith(">"):
+            continue
+        cleaned = MARK.sub("", QUOTE_SPAN_RE.sub("“”", CODE_SPAN_RE.sub("", strip_html_comments(line))))
+        for w in LEGAL_HARD_FORBIDDEN:
+            if w in cleaned:
+                hard_hits.append(w)
+        for w in ENGINEERING_JARGON:
+            if w in cleaned:
+                jargon_hits.append(w)
+        for m in DOUBLE_DASH_RE.finditer(cleaned):
+            syntax_hits.append(f"英文直译双破折号({m.group(0)})")
+        for m in ENGLISH_PASSIVE_RE.finditer(cleaned):
+            syntax_hits.append(f"英文被动腔({m.group(0)})")
+
+    return {"hard": hard_hits, "jargon": jargon_hits, "syntax": syntax_hits}
 
 
 def find_conclusion(lines: list[str]) -> tuple[int | None, int | None]:
@@ -293,6 +297,21 @@ def main() -> int:
     if sorted(nums) != expected:
         gaps = [i for i in expected if i not in nums]
         problems.append(f"脚注编号不连续，缺号：{gaps}")
+
+    # 7) 纯法学语言校对提示（跳过块引用/直引/脚注；仅提示不硬拦）
+    lang_hints = scan_legal_language_hints(keep)
+    total_hints = len(lang_hints["hard"]) + len(lang_hints["jargon"]) + len(lang_hints["syntax"])
+    if total_hints == 0:
+        print("语言校对提示（硬禁用词/工程黑话/英文被动双破折号）：无")
+    else:
+        print(
+            f"语言校对提示（仅提示不硬拦）：硬禁用词 {len(lang_hints['hard'])} 处"
+            f"{(' ' + str(lang_hints['hard'][:6])) if lang_hints['hard'] else ''}｜"
+            f"工程黑话 {len(lang_hints['jargon'])} 处"
+            f"{(' ' + str(lang_hints['jargon'][:6])) if lang_hints['jargon'] else ''}｜"
+            f"英文被动/双破折号 {len(lang_hints['syntax'])} 处"
+            f"{(' ' + str(lang_hints['syntax'][:4])) if lang_hints['syntax'] else ''}"
+        )
 
     if problems:
         print("\n发现问题：")

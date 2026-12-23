@@ -34,8 +34,12 @@ import pathlib
 import re
 import sys
 
-FOOTNOTE_HEADING_RE = re.compile(r"^#{1,3}\s*(?:脚注|注释)\s*$")
-FOOTNOTE_DEF_RE = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _md_utils import split_body_and_footnotes, strip_html_comments
+
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 PARTIES_COMMENT_RE = re.compile(r"<!--\s*parties\s*[:：]\s*([^>]+?)\s*-->", re.IGNORECASE)
 PARTIES_INLINE_RE = re.compile(r"【\s*当事人\s*[:：]\s*([^】]+?)\s*】")
@@ -170,53 +174,11 @@ def extract_marked_parties(text: str, extra_parties: list[str] | None = None) ->
 
 def parse_document(text: str, extra_parties: list[str] | None = None) -> ParsedDoc:
     """将论文 Markdown 解析为按章节组织的有序块列表与脚注定义字典，支持无损重构写回。"""
-    lines = text.splitlines()
     trailing_blank = text.endswith("\n")
-
-    body_lines: list[tuple[int, str]] = []
-    footnotes: dict[int, str] = {}
-    footnote_order: list[int] = []
-    footnotes_header: str | None = None
-
-    in_fn_section = False
-    cur_fn_id: int | None = None
-    cur_fn_buf: list[str] = []
-
-    def flush_fn() -> None:
-        nonlocal cur_fn_id, cur_fn_buf
-        if cur_fn_id is not None:
-            if cur_fn_id not in footnotes:
-                footnote_order.append(cur_fn_id)
-            footnotes[cur_fn_id] = "\n".join(cur_fn_buf).rstrip()
-            cur_fn_id = None
-            cur_fn_buf = []
-
-    for lineno, line in enumerate(lines, 1):
-        stripped = line.strip()
-        if FOOTNOTE_HEADING_RE.match(stripped):
-            flush_fn()
-            in_fn_section = True
-            footnotes_header = line
-            continue
-        m_def = FOOTNOTE_DEF_RE.match(line)
-        if m_def:
-            flush_fn()
-            cur_fn_id = int(m_def.group(1))
-            cur_fn_buf = [m_def.group(2)]
-            continue
-        if cur_fn_id is not None:
-            if line.startswith(("  ", "\t")):
-                cur_fn_buf.append(line)
-                continue
-            if not stripped:
-                flush_fn()
-                if not in_fn_section:
-                    body_lines.append((lineno, line))
-                continue
-            flush_fn()
-        if not in_fn_section:
-            body_lines.append((lineno, line))
-    flush_fn()
+    raw_body_lines, footnotes, _, footnote_order, footnotes_header = split_body_and_footnotes(
+        text, preserve_multiline_defs=True
+    )
+    body_lines = list(enumerate(raw_body_lines, 1))
 
     # 将正文按空行/标题/块引用/表格切分为稳定语义块，同时归属到章节
     blocks: list[Block] = []
@@ -643,6 +605,8 @@ def write_audit_report(
     rolled_back_sections: list[int],
     rolled_back_fns: list[int],
     out_path: pathlib.Path | None,
+    rollback_ratio: float = 0.0,
+    high_rollback_notice: str = "",
 ) -> None:
     lines: list[str] = [
         "# P9.4 双稿内容保真核对与回退记录",
@@ -672,6 +636,9 @@ def write_audit_report(
     lines.append(f"- **已回退原稿段落**：{rolled_back_blocks or '无'}")
     lines.append(f"- **已回退原稿整节**：{[f'S{s}' for s in rolled_back_sections] or '无'}")
     lines.append(f"- **已回退原稿脚注**：{rolled_back_fns or '无'}")
+    lines.append(f"- **回退比例（占涉及修改段数）**：{rollback_ratio * 100:.1f}%")
+    if high_rollback_notice:
+        lines.append(f"- **高回退提示**：{high_rollback_notice}")
     if not final_res["passed"]:
         lines.append("- **终查残留问题（阻断交付）**：")
         for _, _, msg in final_res["section_errors"]:
@@ -697,6 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rollback-sections", default="", help="需整节回退的节号，逗号分隔（如：2,3 或 S2,S3）")
     ap.add_argument("--out", type=pathlib.Path, default=None, help="回退后输出路径（默认原地更新 revised 文件，绝不改动 original）")
     ap.add_argument("--report", type=pathlib.Path, default=None, help="将核对与回退记录静默写入指定 Markdown 文件")
+    ap.add_argument("--warn-rollback-ratio", type=float, default=0.5, help="回退段数占修改涉及段数的提醒阈值（默认 0.5，超过时输出一行极简提示）")
     args = ap.parse_args(argv)
 
     if not args.original.is_file():
@@ -781,6 +749,20 @@ def main(argv: list[str] | None = None) -> int:
         rev_doc_after = parse_document(rebuilt, extra_parties=extra_parties)
         final_res = run_comparison(orig_doc, rev_doc_after, parties, min_retention=args.min_retention)
 
+    # 统计回退比例（仅统计非标题正文块，计算回退段数占本轮涉及改写段数的比例）
+    orig_sec_lookup = {idx: blks for idx, _, blks in orig_doc.sections}
+    rolled_content_count = len(rolled_blocks) + sum(
+        sum(1 for b in orig_sec_lookup.get(s, []) if b.kind != "heading") for s in rolled_secs
+    )
+    touched_content_count = rolled_content_count + len(final_res["changed_clean_blocks"])
+    rollback_ratio = (rolled_content_count / touched_content_count) if touched_content_count > 0 else 0.0
+    high_rollback_notice = ""
+    if rolled_content_count > 0 and rollback_ratio > args.warn_rollback_ratio:
+        high_rollback_notice = (
+            f"本轮润色回退比例为 {rollback_ratio * 100:.0f}%（回退 {rolled_content_count} / 涉及 {touched_content_count} 段，"
+            f"超过 {args.warn_rollback_ratio * 100:.0f}% 阈值），最终交付稿大部分保持原稿措辞。"
+        )
+
     if args.report:
         write_audit_report(
             args.report,
@@ -792,6 +774,8 @@ def main(argv: list[str] | None = None) -> int:
             rolled_secs,
             rolled_fns,
             target_out if need_rollback else None,
+            rollback_ratio=rollback_ratio,
+            high_rollback_notice=high_rollback_notice,
         )
 
     print("=" * 72)
@@ -814,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
             f"\n已执行自动回退：段落 {rolled_blocks or '无'} | 整节 {rolled_secs or '无'} | "
             f"脚注 {rolled_fns or '无'} -> 写入 {target_out}"
         )
+    if high_rollback_notice:
+        print(f"[高回退提示] {high_rollback_notice}")
 
     if final_res["passed"]:
         print(

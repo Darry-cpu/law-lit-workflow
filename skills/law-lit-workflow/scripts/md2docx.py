@@ -30,6 +30,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _md_utils import split_body_and_footnotes, strip_html_comments
+
 BODY_FONT = "宋体"
 HEAD_FONT = "黑体"
 QUOTE_FONT = "仿宋"
@@ -38,8 +44,6 @@ FOOT_SIZE = Pt(9)        # 小五
 LINE_SPACING = 1.5
 
 MARK = re.compile(r"\[\^(\d+)\]")
-DEF_HEAD = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
-FOOTNOTE_HEADING = re.compile(r"^#{1,3}\s*(?:脚注|注释)\s*$")
 LABEL_LINE = re.compile(r"^\*\*\s*(摘\s*要|关\s*键\s*词)\s*[：:]?\s*\*\*\s*[：:]?\s*(.*)$")
 TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$")
 
@@ -49,45 +53,7 @@ TOKEN = re.compile(r"(\*\*.+?\*\*|\[\^\d+\])")
 
 def extract_body_and_defs(text: str) -> tuple[list[str], dict[int, str]]:
     """剥离正文行与脚注定义（支持多行续行及 `## 脚注`/`## 注释`/无标题定义）。"""
-    lines = text.splitlines()
-    body_lines: list[str] = []
-    defs: dict[int, str] = {}
-    in_fn = False
-    cur_id: int | None = None
-    cur_buf: list[str] = []
-
-    def flush() -> None:
-        nonlocal cur_id, cur_buf
-        if cur_id is not None:
-            defs[cur_id] = " ".join(x.strip() for x in cur_buf if x.strip()).strip()
-            cur_id = None
-            cur_buf = []
-
-    for line in lines:
-        if FOOTNOTE_HEADING.match(line.strip()):
-            flush()
-            in_fn = True
-            continue
-        m = DEF_HEAD.match(line)
-        if m:
-            flush()
-            cur_id = int(m.group(1))
-            cur_buf = [m.group(2)]
-            continue
-        if cur_id is not None:
-            if line.startswith(("  ", "\t")):
-                cur_buf.append(line)
-                continue
-            if not line.strip():
-                flush()
-                if not in_fn:
-                    body_lines.append(line)
-                continue
-            flush()
-        if not in_fn:
-            body_lines.append(line)
-
-    flush()
+    body_lines, defs, _, _, _ = split_body_and_footnotes(text)
     return body_lines, defs
 
 
@@ -364,8 +330,8 @@ def main() -> int:
 
     idx = 0
     while idx < len(body_lines):
-        line = body_lines[idx].strip()
-        if not line or line == "---" or (line.startswith("<!--") and line.endswith("-->")):
+        line = strip_html_comments(body_lines[idx]).strip()
+        if not line or line == "---":
             idx += 1
             continue
 

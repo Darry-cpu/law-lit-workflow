@@ -85,7 +85,9 @@ def main() -> int:
             print(f"  第{i}行: {snippet}")
 
     if a.check:
-        return 0 if not odd_lines else 1
+        if total > 0:
+            print(f"✗ 检测到 {total} 个未转换的半角双引号（涉及 {fixed_lines} 行），请运行 fixquotes.py 修复。")
+        return 0 if (not odd_lines and total == 0) else 1
 
     if odd_lines:
         print("\n存在异常行，未写入文件。修正后重跑。")

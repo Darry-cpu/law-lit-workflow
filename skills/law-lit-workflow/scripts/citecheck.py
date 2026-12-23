@@ -27,9 +27,13 @@ import re
 import sys
 from collections import Counter, defaultdict
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _md_utils import split_body_and_footnotes, strip_html_comments
+
 MARK = re.compile(r"\[\^(\d+)\]")
-DEF_HEAD = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
-FOOTNOTE_HEADING = re.compile(r"^#{1,3}\s*(?:脚注|注释)\s*$")
 CJK = r"\u4e00-\u9fff\u3000-\u303f\uff00-\uffef"
 SPACE_AROUND_NUM = re.compile(rf"([{CJK}]) +(\d)|(\d) +([{CJK}])")
 ABBREV = re.compile(r"前注\s*\d*|同前注|同上注|同注\s*\d+|ibid|op\.\s*cit", re.I)
@@ -48,40 +52,7 @@ PRIMARY_SOURCE = re.compile(
 
 def extract_body_and_defs(text: str) -> tuple[str, dict[int, str]]:
     """安全分离正文与脚注定义，不因缺失 '## 脚注' 标题而崩溃。"""
-    lines = text.splitlines()
-    body_lines: list[str] = []
-    defs: dict[int, str] = {}
-    in_fn = False
-    cur_id: int | None = None
-    cur_buf: list[str] = []
-
-    def flush() -> None:
-        nonlocal cur_id, cur_buf
-        if cur_id is not None:
-            defs[cur_id] = " ".join(x.strip() for x in cur_buf if x.strip()).strip()
-            cur_id = None
-            cur_buf = []
-
-    for line in lines:
-        if FOOTNOTE_HEADING.match(line.strip()):
-            flush()
-            in_fn = True
-            continue
-        m = DEF_HEAD.match(line)
-        if m:
-            flush()
-            cur_id = int(m.group(1))
-            cur_buf = [m.group(2)]
-            continue
-        if cur_id is not None:
-            if line.startswith(("  ", "\t")):
-                cur_buf.append(line)
-                continue
-            flush()
-        if not in_fn:
-            body_lines.append(line)
-
-    flush()
+    body_lines, defs, _, _, _ = split_body_and_footnotes(text)
     return "\n".join(body_lines), defs
 
 
@@ -260,10 +231,11 @@ def main() -> int:
         hard_failures.append(f"E 页码区间未使用半角短横线：{em}")
 
     print("\nF. 阿拉伯数字与汉字之间的多余空格")
-    n_body = len(SPACE_AROUND_NUM.findall(body))
+    body_visible = strip_html_comments(body)
+    n_body = len(SPACE_AROUND_NUM.findall(body_visible))
     n_fn = sum(len(SPACE_AROUND_NUM.findall(t)) for t in defs.values())
     print(f"   正文命中 {n_body} 处；脚注中另有 {n_fn} 处")
-    ex = [m.group(0) for m in SPACE_AROUND_NUM.finditer(body)][:6]
+    ex = [m.group(0) for m in SPACE_AROUND_NUM.finditer(body_visible)][:6]
     if ex:
         print(f"   正文示例：{ex}")
     if n_body + n_fn > 0:

@@ -37,18 +37,16 @@ LOCKFILE = CNKI_PROFILE / "lockfile"
 TEMP_PREFIX = "cnki_dl_"
 
 
-def _browser_candidates() -> list[Path]:
-    cands: list[Path] = []
-    env_p = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-    if env_p:
-        cands.append(Path(env_p))
-    local_app = os.environ.get("LOCALAPPDATA")
-    if local_app:
-        cands.append(Path(local_app) / "ms-playwright")
-    cands.append(Path.home() / "AppData" / "Local" / "ms-playwright")
-    for drv in "CDEFG":
-        cands.append(Path(f"{drv}:/ms-playwright"))
-    return cands
+def _load_dl_module():
+    dl_dir = Path(__file__).resolve().parent / "cnki_downloader"
+    if str(dl_dir) not in sys.path:
+        sys.path.insert(0, str(dl_dir))
+    try:
+        import download as dl  # type: ignore
+
+        return dl
+    except Exception:  # noqa: BLE001
+        return None
 
 
 PS_LIST = (
@@ -212,12 +210,10 @@ def check_cnki_mcp_patch() -> str:
 
 
 def detect_desktop_browsers_safe() -> dict[str, Path]:
-    dl_dir = Path(__file__).resolve().parent / "cnki_downloader"
-    if str(dl_dir) not in sys.path:
-        sys.path.insert(0, str(dl_dir))
+    dl = _load_dl_module()
+    if dl is None:
+        return {}
     try:
-        import download as dl  # type: ignore
-
         return dl.detect_desktop_browsers()
     except Exception:  # noqa: BLE001
         return {}
@@ -253,12 +249,12 @@ def temp_residue() -> list[Path]:
 
 
 def pick_browser_dir() -> Path | None:
-    for base in _browser_candidates():
+    dl = _load_dl_module()
+    if dl is not None:
         try:
-            if base.is_dir() and any(base.glob("chromium-*")):
-                return base
-        except OSError:
-            continue
+            return dl.ensure_browser_path()
+        except Exception:  # noqa: BLE001
+            pass
     return None
 
 

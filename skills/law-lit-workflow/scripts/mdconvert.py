@@ -16,6 +16,12 @@ import sys
 
 from markitdown import MarkItDown
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _md_utils import PDF_HEADING_RE as HEADING, PDF_TERMINAL as TERMINAL, join_pdf_line as _join
+
 EXTS = {
     ".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".html", ".htm",
     ".csv", ".json", ".xml", ".epub", ".zip", ".txt",
@@ -23,26 +29,6 @@ EXTS = {
 
 PAGE_DECORATED = re.compile(r"^[—\-–\s]+\d{1,4}[—\-–\s]+$")
 PURE_SHORT_NUM = re.compile(r"^\d{1,3}$")
-HEADING = re.compile(
-    r"^(?:第[一二三四五六七八九十百千]+[章节条编]"
-    r"|[一二三四五六七八九十]+[、.]"
-    r"|\(?\d+(?:\.\d+)*[、.）)]"
-    r"|[（(][一二三四五六七八九十\d]+[）)])"
-)
-TERMINAL = "。！？；：”’》」』）】…!?;:"
-
-
-def _join(left: str, right: str) -> str:
-    if (
-        left
-        and right
-        and left[-1].isascii()
-        and left[-1].isalnum()
-        and right[0].isascii()
-        and right[0].isalnum()
-    ):
-        return left + " " + right
-    return left + right
 
 
 def fix_pdf(text: str) -> str:

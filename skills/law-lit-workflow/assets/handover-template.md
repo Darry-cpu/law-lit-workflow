@@ -12,7 +12,7 @@
 
 | 阶段 | 状态（已完成/进行中/未开始） | 关键产物路径 | 备注 |
 |---|---|---|---|
-| P0 选题四问与大纲 | | `plan/project-overview.md`、`plan/outline.md` | 门控 1：已确认 / 待确认 |
+| P0 选题四问与红队批判 | | `plan/project-overview.md`、`plan/topic-redteam.md`、`plan/outline.md` | 门控 1：已通过 / 待终裁 |
 | P1 检索与白名单过滤 | | `plan/literature-search.md` | 滚动年份：YYYY–YYYY |
 | P2 PDF 下载与台账 | | `plan/sources.md` | 已落盘 `__/__` 篇 |
 | P3 / P3.5 转 MD 与页码锚点 | | `reading/`、`reading/paged/` | `__/__` 篇通过 `--expect` |
@@ -20,9 +20,9 @@
 | P5 多文档综合 | | `synthesis/综合摘要.md` | |
 | P6 证据映射（门控 2） | | `plan/evidence-map.md` | 门控 2：已通过 / 待完成 |
 | P7–P8 起草与引注 | | `output/<论文名>.md` | 当前字数 / 脚注数 |
-| P9 原生页下注 Word | | `output/<论文名>.docx` | |
-| P9.4 去 AI 味另存（门控 5） | | `output/<论文名>_去AI味版.*` | 严禁覆盖原稿 |
-| P9.5 机械与渲染验收（门控 4） | | `output/render_check/` | |
+| P9 原生页下注 Word | | `output/<论文名>.docx` | 原稿只读基线 |
+| P9.4 校对与双稿保真（门控 5） | | `output/<论文名>_润色版.*`、`output/<论文名>_校对记录.md` | 自动修复/回退，严禁覆盖原稿 |
+| P9.5 一键总检与渲染（门控 4） | | `gatecheck.py` 全部通过；`output/render_check/` | 正常仅交付最终 `.docx` |
 
 ## 二、已拍板的作者决策（新会话不得推翻）
 1. 选题切入点与核心命题：
