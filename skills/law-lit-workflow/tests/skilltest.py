@@ -96,7 +96,7 @@ need_refs = [
     "topic-redteam-guide.md",
     "journal-whitelist.json",
     "cnki-and-pdf-guide.md",
-    "de-ai-and-aigc-guide.md",
+    "polish-and-fidelity-guide.md",
     "word-and-rendering-guide.md",
     "conflict-resolutions.md",
 ]
@@ -115,12 +115,12 @@ check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS
 
 need_scripts = [
     "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "cnki_preflight",
-    "mdconvert", "pdfpages", "papercheck", "citecheck", "aicheck",
+    "mdconvert", "pdfpages", "papercheck", "citecheck", "fidelitycheck", "aicheck",
     "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
 found_scripts = {p.stem for p in SCR.glob("*.py")}
 check(
-    "15 个核心脚本随包分发",
+    "16 个核心脚本随包分发",
     set(need_scripts) <= found_scripts,
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
@@ -594,6 +594,131 @@ try:
         "回归：aicheck --strict 放行已打破四字格排比的平实法学对比表",
         rc_aft == 0 and "已人工平实化" in o_aft,
         o_aft[-120:] if rc_aft != 0 else "",
+    )
+
+    # 32-34) P9.4 双稿内容保真核对与自动回退三条完整路径（使用虚构法学论文稿件）
+    fic_orig = tmp / "fic_orig.md"
+    fic_orig_text = (
+        "# 违约损害赔偿范围的规范界定\n\n"
+        "<!-- parties: 甲公司, 乙公司, 张某 -->\n\n"
+        "**摘要**：商事合同违约损害赔偿纠纷在司法实务中频发，各级法院对可得利益计算基准、可预见性规则以及减损义务的审查尺度存在明显分歧，导致同类交易案件裁判结果差异显著。围绕违约损害赔偿范围界定难题，采用规范分析与裁判实证相结合的方法，依托《民法典》第五百八十四条确立的完全赔偿与可预见限制双重结构，结合典型商事二审判例梳理违约方赔偿义务的成立条件、因果关系限度及减损义务的阻却功能。裁判审查须严格区分一般直接损失与可得利益损失的举证门槛，将可预见性标准锚定于订立合同时违约方能够合理预见的商业风险范围，并同步核查守约方是否及时采取合理止损措施，避免赔偿数额过度扩张或不当限缩。明确违约损害赔偿计算步骤与免责例外边界，有助于统一商事裁判尺度并稳定长期交易预期。\n\n"
+        "**关键词**：违约损害赔偿；可得利益；可预见性规则；减损义务\n\n"
+        "## 一、违约损害赔偿的规范基准与裁判样本\n\n"
+        "当前商事审判在适用赔偿规则时，缺乏清晰的规范抓手来区分一般损失与可得利益。在（2024）京01民终128号案中，法院于2024年3月15日认定《民法典》第584条确立的完全赔偿原则具有边界约束，并重申“损失赔偿额应当相当于因违约所造成的损失”[^1]。\n\n"
+        "> 第五百八十四条 当事人一方不履行合同义务或者履行合同义务不符合约定，造成对方损失的，损失赔偿额应当相当于因违约所造成的损失，包括合同履行后可以获得的利益；但是，不得超过违约一方订立合同时预见到或者应当预见到的因违约可能造成的损失。\n\n"
+        "在具体分担上，一审法院判令甲公司赔偿10万元，乙公司赔偿20万元，且除法律另有规定外，违约方应当赔偿守约方经核实的可得利益损失[^2]。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元。\n\n"
+        "## 二、义务强度区分与当事人程序权利\n\n"
+        "依诚实信用原则，违约通知阶段甲公司应当履行及时披露义务，乙公司可以申请合理宽限期。该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。\n\n"
+        "守约方主张可得利益时，须同时满足交易链条清晰与计算方法合理两项要件，否则法院应驳回超出部分的请求。\n\n"
+        "## 三、结语\n\n"
+        "商事违约责任的司法认定归根结底在于实现交易安全与责任可预期之间的衡平。唯有恪守法定条文确立的因果链条与可预见限度，方能在救济守约方的同时防范惩罚性后果不当外溢。\n\n"
+        "## 脚注\n\n"
+        "[^1]: 《中华人民共和国民法典》第584条。\n"
+        "[^2]: 参见王利明：《合同法研究（第二卷）》，中国人民大学出版社2018年版，第612页。\n"
+    )
+    fic_orig.write_text(fic_orig_text, encoding="utf-8")
+
+    # 32) 路径一：正常润色（去工程词、精炼语病，不改动法条/案号/金额/脚注位置/模态）→ 保真通过并成功导出 Word
+    fic_rev_ok = tmp / "fic_rev_ok.md"
+    fic_rev_ok.write_text(
+        fic_orig_text.replace(
+            "当前商事审判在适用赔偿规则时，缺乏清晰的规范抓手来区分一般损失与可得利益。",
+            "商事审判适用赔偿规则时，尚缺明确标准以区分直接损失与可得利益。",
+        ).replace(
+            "相关争议应结合交易惯例审慎认定。",
+            "此类争议须结合商事交易惯例审慎查明。",
+        ),
+        encoding="utf-8",
+    )
+    audit_ok = tmp / "audit_ok.md"
+    docx_p1 = tmp / "path1_final.docx"
+    rc_f1, o_f1 = run([PY_MAIN, str(SCR / "fidelitycheck.py"), str(fic_orig), str(fic_rev_ok), "--report", str(audit_ok)])
+    rc_p1, _ = run([PY_MAIN, str(SCR / "papercheck.py"), str(fic_rev_ok)])
+    rc_c1, _ = run([PY_MAIN, str(SCR / "citecheck.py"), str(fic_rev_ok)])
+    rc_m1, _ = run([PY_MAIN, str(SCR / "md2docx.py"), str(fic_rev_ok), str(docx_p1)])
+    rc_d1, o_d1 = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p1)])
+    check(
+        "P9.4 路径一：虚构稿件正常润色双稿保真通过并导出完整 Word",
+        rc_f1 == 0 and rc_p1 == 0 and rc_c1 == 0 and rc_m1 == 0 and rc_d1 == 0
+        and audit_ok.is_file() and "保留合规润色 2 段" in o_f1 and "四要件齐备" in o_d1,
+        o_f1[-120:] if rc_f1 != 0 else "",
+    )
+
+    # 33) 路径二：拦截「应当」改「可以」、金额互换（词频相同）、脚注挪到别句（数量与升序相同）、同段模态互换
+    fic_rev_bad = tmp / "fic_rev_bad.md"
+    fic_rev_bad.write_text(
+        fic_orig_text
+        # 1) 金额互换：10万元与20万元对调（全文词频完全一致）
+        .replace("甲公司赔偿10万元，乙公司赔偿20万元", "甲公司赔偿20万元，乙公司赔偿10万元")
+        # 2) 「应当」改成「可以」
+        .replace("违约方应当赔偿守约方经核实的可得利益损失[^2]。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元。",
+                 "违约方可以赔偿守约方经核实的可得利益损失。与此同时，原告张某提交的补充审计明细显示其直接成本支出为35000元[^2]。")
+        # 3) 同段「应当」与「可以」互换（词频相同但对象相反）
+        .replace("甲公司应当履行及时披露义务，乙公司可以申请合理宽限期。",
+                 "甲公司可以履行及时披露义务，乙公司应当申请合理宽限期。"),
+        encoding="utf-8",
+    )
+    rc_f2, o_f2 = run([PY_MAIN, str(SCR / "fidelitycheck.py"), str(fic_orig), str(fic_rev_bad)])
+    check(
+        "P9.4 路径二：拦截「应当→可以」、金额互换、脚注挪句与同段模态互换",
+        rc_f2 != 0
+        and "AMOUNT_MISMATCH" in o_f2
+        and "MODALITY_DRIFT" in o_f2
+        and "FOOTNOTE_POSITION_SHIFT" in o_f2,
+        o_f2[-180:] if rc_f2 == 0 else "",
+    )
+
+    # 34) 路径三：混合稿件（好润色段 + 机械错误段 + AI 标记语义存疑段 + 段落数不对齐整节）自动回退并继续交付整篇 Word
+    fic_rev_mix = tmp / "fic_rev_mix.md"
+    fic_rev_mix.write_text(
+        fic_orig_text
+        # 好润色段（应保留）
+        .replace(
+            "当前商事审判在适用赔偿规则时，缺乏清晰的规范抓手来区分一般损失与可得利益。",
+            "商事审判适用赔偿规则时，尚缺明确标准以区分直接损失与可得利益。",
+        )
+        # 机械错误段（金额互换 + 应当改可以，应自动回退）
+        .replace("甲公司赔偿10万元，乙公司赔偿20万元", "甲公司赔偿20万元，乙公司赔偿10万元")
+        .replace("违约方应当赔偿守约方", "违约方可以赔偿守约方")
+        # 第二节合并为一段（段落数不对齐，应自动整节回退）
+        .replace(
+            "该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。\n\n守约方主张可得利益时",
+            "该项披露义务不构成合同解除的先决条件，相关争议应结合交易惯例审慎认定。守约方主张可得利益时",
+        )
+        # 结语段（模拟 AI 语义复核认为结论表述可能存疑，主动传 --rollback-blocks B12 回退）
+        .replace(
+            "商事违约责任的司法认定归根结底在于实现交易安全与责任可预期之间的衡平。",
+            "商事违约责任的司法认定重在兼顾效率优先与灵活裁量。",
+        ),
+        encoding="utf-8",
+    )
+    fic_recovered = tmp / "fic_recovered.md"
+    audit_rb = tmp / "audit_rb.md"
+    docx_p3 = tmp / "path3_final.docx"
+    rc_f3, o_f3 = run([
+        PY_MAIN, str(SCR / "fidelitycheck.py"),
+        str(fic_orig), str(fic_rev_mix),
+        "--auto-rollback",
+        "--rollback-blocks", "B12",
+        "--out", str(fic_recovered),
+        "--report", str(audit_rb),
+    ])
+    rec_text = fic_recovered.read_text(encoding="utf-8") if fic_recovered.is_file() else ""
+    rc_p3, o_p3 = run([PY_MAIN, str(SCR / "papercheck.py"), str(fic_recovered)])
+    rc_c3, o_c3 = run([PY_MAIN, str(SCR / "citecheck.py"), str(fic_recovered)])
+    rc_m3, o_m3 = run([PY_MAIN, str(SCR / "md2docx.py"), str(fic_recovered), str(docx_p3)])
+    rc_d3, o_d3 = run([PY_MAIN, str(SCR / "docxcheck.py"), str(docx_p3)])
+    check(
+        "P9.4 路径三：错误段、存疑段与不对齐整节自动回退、保留好润色并交付完整 Word",
+        rc_f3 == 0 and rc_p3 == 0 and rc_c3 == 0 and rc_m3 == 0 and rc_d3 == 0
+        and "尚缺明确标准以区分直接损失与可得利益" in rec_text
+        and "甲公司赔偿10万元，乙公司赔偿20万元" in rec_text
+        and "违约方应当赔偿守约方" in rec_text
+        and "守约方主张可得利益时" in rec_text
+        and "实现交易安全与责任可预期之间的衡平" in rec_text
+        and audit_rb.is_file()
+        and "四要件齐备" in o_d3,
+        f"f3={rc_f3} p3={rc_p3} c3={rc_c3} m3={rc_m3} d3={rc_d3} {o_p3[-80:] if rc_p3 else ''}",
     )
 
 finally:

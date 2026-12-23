@@ -1,24 +1,16 @@
 # -*- coding: utf-8 -*-
-"""法学论文 AI 腔与知网 AIGC 滑窗高危信号机械诊断脚本（P9.4 / P9.5 辅助工具）。
+"""法学论文单稿语言风格辅助检查脚本（P9.4 辅助工具，不替代双稿保真核对 fidelitycheck.py）。
 
-特点：
-1. 自动跳过法学四大绝对只读区：
-   - 法条/文献块引用（Markdown `> ` 段落）；
-   - 正文中文双引号内的直接引文（`“...”`）；
-   - 脚注定义区（`[^n]: ...` 与 `## 脚注/注释` 之后全部内容）；
-   - 代码块、HTML 注释与纯数值/统计回归表格。
-2. 精准检出 4 类核心信号（参考 legal-paper-framework-humanizer-zh 与 mengxizhuo/fuckAIGC）：
-   - [A] 工程黑话与法学硬禁用词（含“界分”“生成链条”等）；
-   - [B] 现代 LLM 优雅润色陷阱词（知网高 AI 概率书面语）；
-   - [C] 空泛二元对照套话、英文直译双破折号（——…——）与英文被动腔（需要被/应当被）；
-   - [D] 知网 250–350 字滑窗连坐高危区（≥150 字文字论述总结大表、连续 ≥4 个四字格顿号串、短冒号总分引语）。
-3. 默认只输出结构化诊断报告（退出码 0，避免误杀作者有意保留的合法用语）；
-   加 `--strict` 参数时按阈值执行硬拦截（适合知网过检档终验）。
+说明：
+1. 本脚本仅对单份文稿做语言风格体检（工程黑话、硬禁用词、空泛润色套词、英文直译双破折号/被动腔与四字格密集排比），
+   **绝不替代原稿与改稿的双稿内容保真核对（scripts/fidelitycheck.py）**；
+2. 自动跳过法条块引用（`>`）、正文直引引号（`“...”`）、脚注定义区与纯数值表格；
+3. 默认只输出诊断提示（退出码 0，防误杀）；加 `--strict` 按阈值返回非零退出码。
 
 用法::
 
-    python scripts/aicheck.py output/论文_去AI味版.md
-    python scripts/aicheck.py output/论文_降AIGC版.md --strict
+    python scripts/aicheck.py output/论文_润色版.md
+    python scripts/aicheck.py output/论文_润色版.md --strict
 """
 from __future__ import annotations
 
@@ -285,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     res = analyze_markdown(text)
 
     print("=" * 72)
-    print(f"法学 AI 腔与知网 AIGC 滑窗诊断报告：{path.name}")
+    print(f"法学单稿语言风格诊断报告：{path.name}")
+    print("（注：仅作单稿语言风格辅助检查，不替代 scripts/fidelitycheck.py 双稿保真核对）")
     print("（已自动跳过法条块引用 >、直引引号 “...” 、脚注区与纯数值表）")
     print("=" * 72)
 
@@ -351,8 +344,8 @@ def main(argv: list[str] | None = None) -> int:
             print("  - " + f)
         return 1
 
-    print("结论（诊断提示模式，退出码 0）：发现以上可优化项，请按 references/de-ai-and-aigc-guide.md 结合双档位规程按需处理；")
-    print("如需过知网 AIGC 检测硬卡控，请加 --strict 重新校验。")
+    print("结论（诊断提示模式，退出码 0）：发现以上可优化的语言表达项，可按 references/polish-and-fidelity-guide.md 酌情润色；")
+    print("如需严格卡控可加 --strict；内容保真必须运行 scripts/fidelitycheck.py 做原/改双稿核对。")
     return 0
 
 

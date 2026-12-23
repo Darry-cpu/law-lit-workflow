@@ -365,7 +365,7 @@ def main() -> int:
     idx = 0
     while idx < len(body_lines):
         line = body_lines[idx].strip()
-        if not line or line == "---":
+        if not line or line == "---" or (line.startswith("<!--") and line.endswith("-->")):
             idx += 1
             continue
 

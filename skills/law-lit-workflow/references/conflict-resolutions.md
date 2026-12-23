@@ -21,7 +21,7 @@
 9. **摘要与关键词唯一权威**：以 `law-abstract-writing` 为准——四步公式（规范/司法难题 → 研究方法 → 核心分析思路 → 结论与建议）、**零自我指称禁语铁律**（摘要中严禁出现「本文／作者／笔者／文章／本研究／本论文／文中／研究表明」，覆盖开头路标句例外）、期刊论文 300～400 字（学位论文 `--thesis` 300～500 字）、关键词 3～5 个中文分号分隔且均可从摘要溯源。与 `humanities-thesis` 摘要模板冲突时一律听本条，`scripts/papercheck.py` 强制拦截。
 10. **论证结构骨架与人工质检**：P7 第六、七条（规范位阶顺位、目的役使原则、段首亮论断定理、学术对仗实质标题）管论证骨架；P9.5 的「四问回头看」与「投稿前五查」属人工/深度结构质检，**不得以机械脚本通过为由省略**。
 11. **实证论文线权威约束**：P7 线 C 以 `legal-empirical-research-agent` 为权威约束层（经验化因果重构、理论-本土情境契合度检查、分析框架三自检、选择偏差声明、「文本未提及 ≠ 客观不存在」、代理变量误差披露、双人编码 Cohen's kappa ≥ 0.7、方法前提核查与至少一种稳健性检验），统计呈现配合 `statistical-analysis`，成稿同样须过 P9.5 全部门控。
-12. **去 AI 味与降知网 AIGC 冲突裁决（法学安全优先）**：P9.4 中 `legal-paper-framework-humanizer-zh` 的**法学语义不变量、规范模态区分（严禁将普通「需要」错改强行规范词「应当」）、固定法学搭配（如「权利与义务」中的单字「与」）以及四大只读区（法条块引用 `>`、正文直引引号、脚注区、纯数值表）保护，绝对高于知网降 AIGC 词汇替换规则**；同时，摘要改写后的字数（300～400 字／学位 ≤500 字）、零自我指称禁语及关键词溯源仍唯一受 `papercheck.py` 约束，禁止为了降 AIGC 率增字冲破上限或改丢关键词原词。详规见 `references/de-ai-and-aigc-guide.md`。
+12. **P9.4 内容保真、自动回退与静默交付裁决**：P9.4 只做内容保真与法学语言校对（不加针对检测器的规则），**内容保真绝对优先于措辞美化**。必须以原稿与改稿双稿比对（`scripts/fidelitycheck.py` ＋ 上下文语义复核，严禁以单稿 `aicheck.py` 代替或凭词频相同放行）为门控；发现差异自行修复并重查，拿不准是否等义、无法对齐或重试仍不过的句/段/整节一律自动回退为原稿，不得为了过检删内容；正常仅交付最终复核版 Word，检查记录留存工作目录，仅在自动修复与回退均无法解决的交付阻塞时才中断并向用户说明缺口。详规见 `references/polish-and-fidelity-guide.md`。
 
 ---
 
@@ -40,4 +40,4 @@
 | `legal-empirical-research-agent` / `statistical-analysis` | P7 线 C | 直接按 `SKILL.md` 线 C 的 7 步硬约束执行实证设计与稳健性报告 |
 | `csl-citation` | P8 | 按《法学引注手册（第二版）》标准格式著录脚注，并用本技能自带 `scripts/citecheck.py` 全量校验 |
 | `docx-official` | P9 | 直接使用本技能自带 `scripts/md2docx.py`（已内置中文字体四槽位、A4 页边距、三线表与原生页下注注入） |
-| `legal-paper-framework-humanizer-zh` | P9.4 | 直接按本技能 `references/de-ai-and-aigc-guide.md` 的双档位规程（学术发表档 / 知网过检档 + 法学安全 7 条硬防线）与 `scripts/aicheck.py` 执行并输出三栏核对报告 |
+| `legal-paper-framework-humanizer-zh` | P9.4 | 直接按本技能 `references/polish-and-fidelity-guide.md` 执行克制语言校对，并跑通 `scripts/fidelitycheck.py` 双稿内容保真核对与自动回退闭环 |

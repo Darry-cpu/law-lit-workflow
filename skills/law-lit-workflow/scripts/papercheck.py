@@ -156,7 +156,7 @@ def main() -> int:
     keep: list[str] = []
     for line in lines:
         s = line.strip()
-        if not s or s == "---" or s.startswith("# "):
+        if not s or s == "---" or s.startswith("# ") or (s.startswith("<!--") and s.endswith("-->")):
             continue
         m_abs = ABSTRACT_LINE.match(s)
         if m_abs:

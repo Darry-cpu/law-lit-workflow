@@ -1,6 +1,6 @@
 ---
 name: law-lit-workflow
-description: 法学文献与论文端到端工作流：一键环境安装与知网 MCP（cnki-mcp 检索 + cnki-dl 下载）免 uv 自动开通与打补丁 → P0 选题四问与法学红队纠错批判 → 知网核心期刊精确白名单检索（支持全自动 MCP 或网页导出 TXT/CSV 降级）→ 多桌面浏览器回退 PDF 下载 → 印刷页码锚点与单篇精读 → 证据映射 → 综述/规范论文/实证论文写作 → 法学引注核查 → 原生页下注 Word、去 AI 味另存与渲染验收。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
+description: 法学文献与论文端到端工作流：一键安装与知网 MCP（cnki-mcp + cnki-dl）免 uv 自动开通 → P0 选题四问与法学红队批判 → 知网精确白名单检索 → 多桌面浏览器 PDF 下载 → 印刷页码精读 → 证据映射 → 综述/规范/实证写作 → 法学引注核查 → P9.4 自动校对、双稿内容保真与自动回退 → 原生页下注 Word 静默交付。Use when 用户说"按工作流检索论文""跑文献工作流""写法学文献综述""写法学论文""写实证法学论文"或给出法学研究主题要求执行检索到成稿全流程。Do NOT use for 日常法律咨询、劳动维权、合同审查、诉讼/仲裁文书起草或单条法条速查。
 ---
 
 # 法学文献与论文端到端工作流（law-lit-workflow）
@@ -15,7 +15,7 @@ description: 法学文献与论文端到端工作流：一键环境安装与知�
 - **门控 2（P6 证据门控）**：`plan/evidence-map.md` 不存在，**不得开始 P7 综述或论文正文写作**。
 - **门控 3（P7 论文任务包门控）**：整篇论文线（线 B/C）的 `plan/` 三件套（`project-overview.md` / `outline.md` / `progress.md`）及各章任务包未落盘前，**不得起草章节**。
 - **门控 4（P9.5 交付门控）**：`papercheck.py`、`citecheck.py`、`docxcheck.py`、**PDF 渲染看图**及结构五查未全部通过前，**不得向用户交付最终成稿**。
-- **门控 5（P9.4 另存门控）**：去 AI 味与版式清理**必须另存为新文件**（`output/×××_去AI味版.md` 与 `.docx`），覆盖原稿即视为违规；另存稿必须重新跑通门控 4。
+- **门控 5（P9.4 保真另存与静默交付门控）**：语言校对与润色**必须保留原稿并另存新稿**，经 `fidelitycheck.py` 双稿比对＋上下文语义复核自动修复/回退通过后再导出最终 Word；**正常仅交付最终一份 Word 论文（不逐条确认、不附差异表）**，仅在自动修复或回退仍无法解决的交付阻塞时告知用户。
 
 ## 阶段总览与目录契约
 
@@ -32,12 +32,12 @@ description: 法学文献与论文端到端工作流：一键环境安装与知�
 | **P7 写作（三线）** | 线 A 综述 / 线 B 规范论文 / 线 C 实证论文 ＋ 七条通用约束 | 综述或论文 `.md` 初稿 |
 | **P8 引注规范化** | `csl-citation` ＋ `scripts/citecheck.py` | 引注定稿 `.md` |
 | **P9 产出 Word** | `docx-official` 版式惯例 ＋ `scripts/md2docx.py`（真页下注） | `output/×××.docx` |
-| **P9.4 去 AI 味＋清理** | `legal-paper-framework-humanizer-zh` ＋ `scripts/stripbold.py` ＋ `md2docx.py` | **另存** `output/×××_去AI味版.md` / `.docx` ＋ 三栏报告 |
+| **P9.4 校对与双稿保真** | 自动润色＋`scripts/fidelitycheck.py`（双稿核对/回退）＋上下文语义复核 | 另存润色稿、静默校对记录与复核后最终 Word |
 | **P9.5 交付校验** | `papercheck.py` / `citecheck.py` / `docxcheck.py` ＋ **渲染看图** ＋ 结构五查 | 全部校验通过记录 |
 
 - **工作目录结构**：在当前项目工作目录下建立 `plan/`、`reading/`、`reading/paged/`、`reading/cards/`、`synthesis/`、`output/`。**严禁将 PDF 复制进项目目录**。
 - **跨会话断点续作**：中断前直接复制 `assets/handover-template.md` 填全 `plan/HANDOVER.md`（进度、已拍板决策、各产物路径及**本次任务 PDF 子文件夹绝对路径**）；续作首动作先读它并沿用原 PDF 子文件夹。
-- **跨宿主与零基础新电脑一键开通（推荐 Python ≥ 3.11）**：新电脑首次使用只需跑一条命令 `python "<技能目录>/scripts/setup_env.py" --install`，自动装齐核心依赖并调用 `scripts/setup_cnki_mcp.py` 免 `uv` 安装 `cnki-mcp`＋`cnki-dl`、自动打好登录防自锁与桌面 Edge/Chrome 复用补丁（免下 139 MB 内核）、初始化默认档案并写入本机客户端 MCP 配置；重启客户端后跑一次 `setup_cnki_mcp.py --login` 完成机构登录即永久直用。若受离线或 Python 3.10 限制暂未开通知网 MCP，严禁报错阻塞，自动走「免 MCP 降级通路」（网页导出 TXT/CSV → `journal_filter.py`）。
+- **跨宿主与新电脑一键开通（推荐 Python ≥ 3.11）**：首次运行 `python "<技能目录>/scripts/setup_env.py" --install`，自动装齐核心依赖并调用 `scripts/setup_cnki_mcp.py` 免 `uv` 安装 `cnki-mcp`＋`cnki-dl`、自动打补丁、初始化档案并写入客户端 MCP 配置；重启后跑一次 `setup_cnki_mcp.py --login` 完成机构登录即永久直用。离线或 Python 3.10 环境不阻塞，自动走网页导出 TXT/CSV → `journal_filter.py` 降级通路。
 
 ---
 
@@ -162,33 +162,27 @@ python "<技能目录>/scripts/pdfpages.py" "reading/paged/D01_短题名.md" "<P
    ```
 3. 立即运行 `python "<技能目录>/scripts/docxcheck.py" "output/<论文名>.docx"` 初验通过。
 
-## P9.4 去 AI 味、降知网 AIGC 与版式清理（门控 5：必须另存新文件）
+## P9.4 自动语言校对、双稿内容保真与静默交付（门控 5）
 
-> 完整双档位规程、法学双黑名单、7 条法学硬防线与三方对照示范详见 `references/de-ai-and-aigc-guide.md`。
+> 完整规程见 `references/polish-and-fidelity-guide.md`。本阶段**只做内容保真与语言校对，不加针对检测器的规则**；默认自动润色、自动核对、自动修复或回退，**正常只交付最终一份完整 Word，不要求用户逐条确认，也不在回复中附差异表**。
 
-1. **严禁覆盖 P9 原稿，按用途选择档位并另存**：
-   - **档位 1：学术发表档（默认，期刊/会议投稿）** → 另存 `output/<论文名>_去AI味版.md` / `.docx`；
-   - **档位 2：知网过检档（按需，学位论文/知网 AIGC 压率）** → 另存 `output/<论文名>_降AIGC版.md` / `.docx`。
-2. **改前摸底与 500～1200 字分批精修**（先跑 `python "<技能目录>/scripts/aicheck.py" "<另存稿.md>"` 定位高危项；加载 `legal-paper-framework-humanizer-zh`，**绝不篡改实体法要件与语义不变量**）：
-   - **两档必清**：模糊归因点名学者；清双黑名单（工程黑话＋现代 LLM 优雅润色陷阱词如「仍显不足／侧重于／所蕴含的／在较大程度上」）；消空泛二元套话、英文直译双破折号与被动腔；防知网 250–350 字滑窗连坐（打散 ≥150 字文字总结大表中的四字格顿号串，同步精修 20–60 字短过渡段，纯数值表不动）。
-   - **档位 2 追加（须严守 7 条法学硬防线）**：改用老派法学教材平实直述，锁死固定法学搭配中的单字「与」（如权利与义务）、禁将普通「需要」错改强行规范词「应当」、四大只读区（法条块引用 `>`／正文直引引号／脚注区／数值表）一字不动，摘要仍守 `papercheck.py` 300–400 字与关键词溯源。
-   - **交付三栏报告**：①保留的规范用语；②替换的 AI 表达；③未修改的精确术语及语义不变量核对记录。
-3. **清理正文加粗并重出另存版 Word**：
-   ```powershell
-   python "<技能目录>/scripts/stripbold.py" "<另存稿.md>"
-   python "<技能目录>/scripts/md2docx.py" "<另存稿.md>" "<另存稿.docx>"
-   ```
+1. **保留原稿，另存润色稿**：P9 原稿只读不动，润色另存为 `output/<论文名>_润色版.md`（特定当事人可在原稿用 `<!-- parties: ... -->` 标记，转 Word 时忽略）。仅校对工程黑话、模糊归因、英文被动/双破折号与病句标点，**不为改而改，不为过检删内容**。
+2. **双稿保真核对（不用单稿 `aicheck.py` 代替）**：
+   - 机械核对：跑 `python "<技能目录>/scripts/fidelitycheck.py" "<原稿.md>" "<润色稿.md>" --report "output/<论文名>_校对记录.md"`，按对应段核对法条原文（`>`）与条号、案号、引文、脚注及所在句位置、金额与当事人绑定、日期、数字、已标记当事人及规范模态/例外/条件/否定锚点。
+   - 上下文语义复核：AI 结合上下文逐段复查义务强度、适用条件、例外、否定范围与原结论是否漂移，**不以词频相同判定未变**。
+3. **自动修复、回退与导出**：查出问题自行修复重查（最多 2 轮）；**拿不准是否等义、无法对齐或重试仍不过的句/段（必要时整节），运行 `fidelitycheck.py --auto-rollback`（可加 `--rollback-blocks`）恢复原文并复查**后继续余稿。终核通过后依次跑 `stripbold.py` → `fixquotes.py` → `md2docx.py` 导出 Word。
+4. **静默交付与阻塞例外**：原稿、改稿与校对记录留存 `output/`，正常仅交付最终 `.docx`；**仅自动修复或回退仍无法解决的阻塞才告知用户**（如关键引文无出处、Word 导出失败），须写明缺口，**不编出处，不称未核实稿为定稿**。
 
 ## P9.5 交付前机械与渲染校验（门控 4）
 
-**原稿与 `_去AI味版`（以最终交付版为准）必须逐项跑通以下五道机械/视觉校验 + 两道结构质检，任一未过严禁交付**：
+**最终复核版必须逐项跑通以下五道机械/视觉校验 + 两道结构质检；若 P9.5 过程中再次修改了正文，交付前必须以原稿基线重跑 `fidelitycheck.py` 与语义复核并重新导出 Word，任一未过严禁交付**：
 
 | 序号 | 校验项 | 执行命令 / 动作 | 硬性通过标准（退出码须为 0） |
 |---|---|---|---|
 | 1 | 成稿硬指标 | `python "<技能目录>/scripts/papercheck.py" "<成稿.md>" --min-chars 2000`（长篇按目标字数上调如 `--min-chars 8000`；学位论文加 `--thesis`） | 正文字数达标（默认拦截 <2000 字过短稿）；摘要 300～400 字（学位 ≤500）且零自我指称禁语；关键词 3～5 个且可溯源；结论无分点、无大段雷同；第一人称 ≤3、客套语 0；脚注编号连续闭环 |
 | 2 | 引注体例 | `python "<技能目录>/scripts/citecheck.py" "<成稿.md>"` | **A–H 项硬拦截**：无违规略写、单篇重复 ≤3 次、非直引已标「参见」、直引注号紧接引号、页码用 `-`、汉字数字无多余空格、外籍作者标国籍、集刊出版信息齐全；**第 I 项（完全重复脚注）为人工确认项，不计入硬拦截退出码** |
 | 3 | Word 四要件与加粗 | `python "<技能目录>/scripts/docxcheck.py" "<成稿.docx>"` | `footnotes.xml` 四要件与 ID 集合严丝合缝（**不允许 0 条目对 0 引用假通过**）；正文 0 违规加粗；标题纯黑无主题蓝；0 Markdown 字面符号残留 |
-| 4 | 引号、加粗与 AI 诊断 | `stripbold.py --check`、`fixquotes.py --check` 及 `aicheck.py "<成稿.md>"`（知网过检档可加 `--strict`） | 前两项退出码须为 0；`aicheck.py` 默认提示定位不硬拦（`--strict` 启用硬卡控） |
+| 4 | 双稿保真与标点复核 | `fidelitycheck.py "<原稿.md>" "<成稿.md>"`、`stripbold.py --check`、`fixquotes.py --check` | 退出码均为 0（`aicheck.py` 仅作单稿语言风格辅助，不替代双稿核对） |
 | 5 | **PDF 渲染看图** | 按 `references/word-and-rendering-guide.md` 转 PDF 并渲染逐页看图 | 目视确认脚注位于每页底部、标题纯黑、三线表与缩进正常、无乱码空段 |
 
 ### 结构级人工质检（四问回头看 ＋ 投稿前五查）
@@ -200,15 +194,15 @@ python "<技能目录>/scripts/pdfpages.py" "reading/paged/D01_短题名.md" "<P
 
 ## 冲突裁决（摘要速览）
 
-完整 12 条冲突裁决与外部配套技能缺失降级表见 `references/conflict-resolutions.md`。核心优先级：**用户投稿期刊体例 > `csl-citation` 第二版 > `writing-law`**；摘要唯一听 `law-abstract-writing`；结论唯一听 P7 结论铁律；P9.4 中**法学语义不变量与术语保护绝对高于降 AIGC 词汇替换**。
+完整 12 条冲突裁决与外部配套技能缺失降级表见 `references/conflict-resolutions.md`。核心优先级：**用户投稿期刊体例 > `csl-citation` 第二版 > `writing-law`**；摘要唯一听 `law-abstract-writing`；结论唯一听 P7 结论铁律；P9.4 中**内容保真绝对高于措辞美化，存疑即自动回退原稿，正常仅交付最终 Word**。
 
 ## 技能自检（新电脑装完先跑一遍）
 
 1. **一键全套安装（核心依赖＋知网 MCP 自动开通＋自检）**：`python "<技能目录>/scripts/setup_env.py" --install`（单独开通知网 MCP 可跑 `scripts/setup_cnki_mcp.py --install --register-mcp`，首次机构登录跑 `--login`）。
-2. **单独跑离线自检（43 项全覆盖）**：`python "<技能目录>/tests/skilltest.py"`（**通过标准：FAIL 数为 0**）。
+2. **单独跑离线自检（46 项全覆盖）**：`python "<技能目录>/tests/skilltest.py"`（**通过标准：FAIL 数为 0**）。
 
 ## 自带脚本、参考与模板清单
 
-- **脚本（`scripts/`）**：`setup_env.py`（一键全套安装与体检）、`setup_cnki_mcp.py`（免 `uv` 开通知网 MCP、自动打补丁与客户端注册）、`topic_redteam.py`（P0 红队校验）、`journal_filter.py`（P1 精确白名单，兼容 JSON/TXT/CSV）、`cnki_preflight.py`（知网进程锁体检）、`cnki_downloader/`（P2 下载器与 `cnki-dl`）、`mdconvert.py`（P3 转 MD）、`pdfpages.py`（P3.5 页码锚点）、`carddigest.py`（精读卡抽检）、`citecheck.py`（引注核查）、`md2docx.py`（原生页下注 Word）、`aicheck.py`（P9.4/P9.5 AI 腔与知网滑窗诊断）、`stripbold.py`（去加粗）、`fixquotes.py`（引号规范）、`docxcheck.py`（Word 四要件）、`papercheck.py`（成稿硬指标）。
-- **按需参考（`references/`）**：`topic-redteam-guide.md`、`journal-whitelist.json`、`cnki-and-pdf-guide.md`、`de-ai-and-aigc-guide.md`、`word-and-rendering-guide.md`、`conflict-resolutions.md`。
+- **脚本（`scripts/`）**：`setup_env.py`（一键安装体检）、`setup_cnki_mcp.py`（免 `uv` 开通知网 MCP）、`topic_redteam.py`（P0 红队）、`journal_filter.py`（P1 白名单）、`cnki_preflight.py`（进程锁体检）、`cnki_downloader/`（P2 下载器与 `cnki-dl`）、`mdconvert.py`（P3）、`pdfpages.py`（P3.5）、`carddigest.py`（精读卡抽检）、`citecheck.py`（引注核查）、`md2docx.py`（原生页下注 Word）、`fidelitycheck.py`（P9.4 双稿内容保真核对与自动回退）、`aicheck.py`（单稿语言风格辅助诊断）、`stripbold.py`（去加粗）、`fixquotes.py`（引号规范）、`docxcheck.py`（Word 四要件）、`papercheck.py`（成稿硬指标）。
+- **按需参考（`references/`）**：`topic-redteam-guide.md`、`journal-whitelist.json`、`cnki-and-pdf-guide.md`、`polish-and-fidelity-guide.md`、`word-and-rendering-guide.md`、`conflict-resolutions.md`。
 - **可复制模板（`assets/`）**：`topic-redteam-template.md`（P0 红队批判模板）、`reading-card-template.md`（P4 精读卡九节模板）、`evidence-map-template.md`（P6 六类法源证据映射表模板）、`handover-template.md`（跨会话断点续作模板）。
