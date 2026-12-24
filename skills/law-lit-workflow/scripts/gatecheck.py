@@ -30,6 +30,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import secrets
 import subprocess
 import sys
@@ -195,6 +196,95 @@ def atomic_write_json(target: pathlib.Path, payload: dict) -> None:
                 pass
 
 
+def check_evidence_locators(md_path: pathlib.Path, evidence_map: pathlib.Path | None = None) -> list[str]:
+    """证据定位硬拦：稿本（AM/WP/unknown）或 locator_type=unverified 的条目不得使用终刊印刷页格式。
+
+    规则：
+      1) 正文/脚注若残留稿本警示标记（MANUSCRIPT_ONLY_DO_NOT_CITE_AS_VOR_PAGE），直接阻断；
+      2) 若提供（或自动发现）plan/evidence-map.md，逐行读取 Source ID 的 version_type 与
+         locator_type；脚注中引用了「非 VoR」或「unverified」条目的 Source ID 却写成「第N页」
+         （终刊印刷页格式）时阻断。
+    """
+    errs: list[str] = []
+    try:
+        text = md_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [f"无法读取待交付 Markdown：{exc}"]
+
+    if "MANUSCRIPT_ONLY_DO_NOT_CITE_AS_VOR_PAGE" in text:
+        errs.append("正文残留稿本警示标记 MANUSCRIPT_ONLY_DO_NOT_CITE_AS_VOR_PAGE（稿本不得作为终刊稿交付）")
+
+    em = evidence_map
+    if em is None:
+        for cand in (md_path.parent / "plan" / "evidence-map.md", md_path.parent.parent / "plan" / "evidence-map.md"):
+            if cand.is_file():
+                em = cand
+                break
+    if em is None or not em.is_file():
+        return errs
+
+    try:
+        rows = em.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return errs
+
+    SID = re.compile(r"\b((?:TW|JP|DE|US)-[DJLGRF]\d+|[DJLGRF]\d{2})\b")
+    risky: dict[str, str] = {}
+    i_vt: int | None = None
+    i_loc: int | None = None
+    for line in rows:
+        if not line.strip().startswith("|"):
+            i_vt, i_loc = None, None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        # 识别表头列索引，按精确列解析 version_type 与 locator_type（避免德语介词 "am" 等整行误匹配）
+        lower_cells = [c.lower() for c in cells]
+        if any(k in c for c in lower_cells for k in ("version_type", "版本类型", "locator_type", "定位类型")):
+            i_vt = next((idx for idx, c in enumerate(lower_cells) if "version_type" in c or "版本类型" in c), None)
+            i_loc = next((idx for idx, c in enumerate(lower_cells) if "locator_type" in c or "定位类型" in c), None)
+            continue
+        if all(re.fullmatch(r"[:\-\s]*", c) for c in cells):
+            continue
+        sid_match = SID.search(" ".join(cells[:3]))
+        if not sid_match:
+            continue
+        sid = sid_match.group(1)
+        if i_vt is not None or i_loc is not None:
+            vt_raw = (cells[i_vt] if (i_vt is not None and i_vt < len(cells)) else "").strip()
+            loc_raw = (cells[i_loc] if (i_loc is not None and i_loc < len(cells)) else "").strip()
+        else:
+            # 兼容简化表头：仅接受整格精确匹配（不扫描句子内的德语介词 am）
+            vt_raw = next((c for c in cells if c.lower() in ("vor", "am", "wp", "unknown")), "")
+            loc_raw = next((c for c in cells if c.lower() == "unverified"), "")
+            if not vt_raw and not loc_raw:
+                continue
+        vt_low = vt_raw.lower()
+        loc_low = loc_raw.lower()
+        # 法条/裁判等无版本概念者标「非适用/n/a/-」时不视为稿本风险
+        vt_na = vt_low in ("", "非适用", "n/a", "-", "—")
+        vt_ok = vt_na or bool(re.fullmatch(r"vor", vt_low))
+        loc_unverified = "unverified" in loc_low
+        if (not vt_ok) or loc_unverified:
+            risky[sid] = f"version_type={vt_raw or 'unknown'}, locator_type={loc_raw or '未标注'}"
+
+    if not risky:
+        return errs
+
+    # 逐条脚注：同时含 Source ID 与印刷页格式（第N页 / p. N / S. N / N頁）即阻断
+    PAGE_CITE_RE = re.compile(r"第\s*[\d、\-]+\s*页|(?<![A-Za-z])(?:p\.|S\.)\s*\d+|\d+\s*頁")
+    for m in re.finditer(r"(?m)^\[\^(\d+)\]:\s*(.+)$", text):
+        fid, body = m.group(1), m.group(2)
+        hits = [s for s in SID.findall(body) if s in risky]
+        if hits and PAGE_CITE_RE.search(body):
+            errs.append(
+                f"脚注 [{fid}] 以终刊印刷页格式引用非终刊/未核证据：{'、'.join(sorted(set(hits)))}"
+                f"（{'; '.join(risky[s] for s in sorted(set(hits)))}）"
+            )
+    return errs
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="P9.5 正式交付放行门控（强制原稿＋语义复核＋全新原子导出＋四方 SHA-256 绑定）")
     ap.add_argument("md", nargs="?", type=pathlib.Path, help="最终复核版 Markdown 路径")
@@ -213,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--parties", default="", help="显式标记当事人（逗号分隔，透传给 fidelitycheck）")
     ap.add_argument("--report", type=pathlib.Path, default=None, help="双稿核对记录输出路径（透传给 fidelitycheck）")
     ap.add_argument("--allow-no-footnotes", action="store_true", help="允许无脚注纯文本稿通过 docxcheck")
+    ap.add_argument("--evidence-map", type=pathlib.Path, default=None, help="可选：plan/evidence-map.md 路径（默认自动在 Markdown 相邻目录查找）")
     ap.add_argument("--verbose", action="store_true", help="即使全部通过也打印各子脚本完整输出")
     a = ap.parse_args(argv)
 
@@ -255,6 +346,15 @@ def main(argv: list[str] | None = None) -> int:
         for v in path_violations:
             print("  - " + v, file=sys.stderr)
         return 1
+
+    # 2b) 证据定位门控：稿本/未经核验的定位不得冒充终刊印刷页
+    ev_errs = check_evidence_locators(a.md, a.evidence_map)
+    if ev_errs:
+        print("✗ 证据定位拦截（拒绝放行，原稿与历史合格 Word 未改动）：", file=sys.stderr)
+        for e in ev_errs:
+            print("  - " + e, file=sys.stderr)
+        return 1
+    print("证据定位核对：无稿本冒充终刊页、无非核验定位充当印刷页  OK")
 
     # 3) 计算原稿与最终 Markdown 实时 SHA-256 并强制校验独立语义复核记录
     try:

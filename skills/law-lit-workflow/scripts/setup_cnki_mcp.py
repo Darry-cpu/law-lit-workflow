@@ -404,40 +404,65 @@ def build_mcp_servers_config(
 
 
 def detect_client_mcp_configs(home: Path | None = None) -> list[tuple[str, Path]]:
-    """探测本机已安装 AI 客户端对应的全局 MCP 配置文件路径。"""
+    """探测本机已安装 AI 客户端对应的全局 MCP 配置文件路径（客户端无关）。
+
+    覆盖 MiMo Desktop／MiMoCode、Claude Code、Claude Desktop、Codex、Gemini CLI、
+    Antigravity、WorkBuddy、Cursor、Windsurf、Cline 等。**只返回真实存在的文件**，
+    不存在的客户端不会凭空创建配置（避免在别人的机器上乱建目录）。
+    """
     h = home or Path.home()
+    appdata = Path(os.environ.get("APPDATA", str(h / "AppData" / "Roaming")))
     found: list[tuple[str, Path]] = []
 
-    # 1. Antigravity
-    if (h / ".gemini" / "config").is_dir():
-        found.append(("Antigravity", h / ".gemini" / "config" / "mcp_config.json"))
-    # 2. WorkBuddy
-    if (h / ".workbuddy").is_dir():
-        wb_alt = h / ".workbuddy" / "mcp_config.json"
-        wb_main = h / ".workbuddy" / "mcp.json"
-        found.append(("WorkBuddy", wb_alt if wb_alt.is_file() else wb_main))
-    # 3. MiMoCode / MiMo Desktop
-    if (h / ".config" / "mimocode").is_dir():
-        found.append(("MiMoCode", h / ".config" / "mimocode" / "mcp.json"))
-    elif (h / ".mimocode").is_dir():
-        found.append(("MiMoCode", h / ".mimocode" / "mcp.json"))
-    # 4. Cursor
-    if (h / ".cursor").is_dir():
-        found.append(("Cursor", h / ".cursor" / "mcp.json"))
-    # 5. Claude Code（仅在配置文件已存在时自动纳入）
-    if (h / ".claude.json").is_file():
-        found.append(("Claude Code", h / ".claude.json"))
-    # 6. Windsurf
-    if (h / ".codeium" / "windsurf").is_dir():
-        found.append(("Windsurf", h / ".codeium" / "windsurf" / "mcp_config.json"))
+    def add(name: str, path: Path) -> None:
+        if path.is_file() and all(p != path for _, p in found):
+            found.append((name, path))
+
+    # 1. MiMo Desktop / MiMoCode（MiMo Desktop 实际用 mimocode.jsonc，MCP 表挂在 "mcp" 键下）
+    mimo_dir = h / ".config" / "mimocode"
+    for cand in ("mimocode.jsonc", "mimocode.json", "mcp.json"):
+        if (mimo_dir / cand).is_file():
+            add("MiMo Desktop/MiMoCode", mimo_dir / cand)
+            break
+    add("MiMoCode", h / ".mimocode" / "mcp.json")
+
+    # 2. Claude Code（用户级 .claude.json）
+    add("Claude Code", h / ".claude.json")
+    # 3. Claude Desktop（Windows 在 %APPDATA%\Claude，macOS 在 Application Support）
+    add("Claude Desktop", appdata / "Claude" / "claude_desktop_config.json")
+    add("Claude Desktop", h / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json")
+    # 4. Codex（TOML 格式）
+    add("Codex", h / ".codex" / "config.toml")
+    # 5. Gemini CLI
+    add("Gemini CLI", h / ".gemini" / "settings.json")
+    # 6. Antigravity（Google 系客户端）
+    add("Antigravity", h / ".gemini" / "config" / "mcp_config.json")
+    # 7. WorkBuddy
+    add("WorkBuddy", h / ".workbuddy" / "mcp_config.json")
+    add("WorkBuddy", h / ".workbuddy" / "mcp.json")
+    # 8. Cursor
+    add("Cursor", h / ".cursor" / "mcp.json")
+    # 9. Windsurf
+    add("Windsurf", h / ".codeium" / "windsurf" / "mcp_config.json")
+    # 10. Cline（VS Code 扩展）
+    add(
+        "Cline (VS Code)",
+        appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
+    )
+    # 11. 项目级 .mcp.json（仅默认探测本机时纳入，显式传 home 时不泄漏当前工作目录）
+    if home is None:
+        add("项目级 .mcp.json", Path.cwd() / ".mcp.json")
 
     return found
 
 
 def find_existing_cnki_registrations(home: Path | None = None) -> dict[str, list[Path]]:
-    """查找本机客户端配置及 Antigravity 插件中已经登记的 cnki-mcp / cnki-dl 配置。"""
+    """查找本机客户端配置及 Antigravity 插件中已登记的 cnki-mcp / cnki-dl / taiwan-law 配置。
+
+    兼容 JSON、带注释 JSONC（含 MiMo 的 `mcp` 键）以及 Codex 的 TOML（`[mcp_servers.<name>]`）。
+    """
     h = home or Path.home()
-    hits: dict[str, list[Path]] = {"cnki-mcp": [], "cnki-dl": []}
+    hits: dict[str, list[Path]] = {"cnki-mcp": [], "cnki-dl": [], TAIWAN_MCP_NAME: []}
 
     scan_files: list[Path] = [p for _, p in detect_client_mcp_configs(h) if p.is_file()]
     plugins_root = h / ".gemini" / "config" / "plugins"
@@ -445,16 +470,28 @@ def find_existing_cnki_registrations(home: Path | None = None) -> dict[str, list
         scan_files.extend(plugins_root.glob("*/mcp_config.json"))
 
     for cfg in scan_files:
+        raw = cfg.read_text(encoding="utf-8", errors="replace")
+        if cfg.suffix.lower() == ".toml":
+            for key in ("cnki-mcp", "cnki-dl", TAIWAN_MCP_NAME):
+                if re.search(rf"(?m)^\s*\[mcp_servers\.{re.escape(key)}\]\s*$", raw):
+                    hits[key].append(cfg)
+            continue
         try:
-            data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
+            data = json.loads(raw)
         except Exception:  # noqa: BLE001
+            try:
+                data = json.loads(strip_jsonc_comments(raw))
+            except Exception:  # noqa: BLE001
+                continue
+        if not isinstance(data, dict):
             continue
-        servers = data.get("mcpServers") if isinstance(data, dict) else None
-        if not isinstance(servers, dict):
-            continue
-        for key in ("cnki-mcp", "cnki-dl"):
-            if key in servers:
-                hits[key].append(cfg)
+        for top_key in ("mcpServers", "mcp"):
+            servers = data.get(top_key)
+            if not isinstance(servers, dict):
+                continue
+            for key in ("cnki-mcp", "cnki-dl", TAIWAN_MCP_NAME):
+                if key in servers and cfg not in hits[key]:
+                    hits[key].append(cfg)
     return hits
 
 
@@ -464,25 +501,44 @@ def merge_mcp_config(
     *,
     overwrite: bool = False,
 ) -> tuple[str, list[str]]:
-    """安全地将 cnki-mcp / cnki-dl 合并写入客户端 JSON 配置文件（先备份 .bak，保留其他服务）。"""
+    """安全地将 cnki-mcp / cnki-dl 合并写入客户端 JSON 配置文件（先备份 .bak，保留其他服务）。
+
+    遇到 Codex `.toml` 或含注释 JSONC 时绝不强写或误报 JSON 损坏，改为返回 manual 提示手工粘贴；
+    遇到 MiMo 顶层 `mcp` 键时写入 `mcp`（不注入冲突的 `mcpServers` 键）。
+    """
+    if config_path.suffix.lower() == ".toml":
+        return "manual", [
+            f"{config_path} 为 TOML 格式（Codex），本函数仅自动写 JSON；请按下方提示手工配置 cnki-mcp/cnki-dl。"
+        ]
+
     existed = config_path.is_file()
     if existed:
         raw = config_path.read_text(encoding="utf-8", errors="replace").strip()
-        try:
-            data = json.loads(raw) if raw else {}
-        except json.JSONDecodeError as exc:
-            return "error", [f"JSON 格式无效，已跳过防损毁：{config_path}（{exc}）"]
+        if raw:
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                try:
+                    json.loads(strip_jsonc_comments(raw))
+                except json.JSONDecodeError:
+                    return "error", [f"JSON 格式无效，已跳过防损毁：{config_path}（{exc}）"]
+                return "manual", [
+                    f"{config_path} 含注释（JSONC），自动写回会丢失注释，故未改动；请手工合并下方配置片段。"
+                ]
+        else:
+            data = {}
         if not isinstance(data, dict):
             return "error", [f"顶层非 JSON 对象，已跳过：{config_path}"]
     else:
         data = {}
 
-    mcp_servers = data.get("mcpServers")
+    top_key = _detect_top_key(data) or "mcpServers"
+    mcp_servers = data.get(top_key)
     if mcp_servers is None:
         mcp_servers = {}
-        data["mcpServers"] = mcp_servers
+        data[top_key] = mcp_servers
     elif not isinstance(mcp_servers, dict):
-        return "error", [f"mcpServers 字段非对象类型，已跳过：{config_path}"]
+        return "error", [f"{top_key} 字段非对象类型，已跳过：{config_path}"]
 
     added: list[str] = []
     skipped: list[str] = []
@@ -490,7 +546,12 @@ def merge_mcp_config(
         if name in mcp_servers and not overwrite:
             skipped.append(name)
             continue
-        mcp_servers[name] = spec
+        if top_key == "mcp":
+            mimo_spec = dict(spec)
+            mimo_spec.setdefault("enabled", True)
+            mcp_servers[name] = mimo_spec
+        else:
+            mcp_servers[name] = spec
         added.append(name)
 
     if not added:
@@ -501,7 +562,7 @@ def merge_mcp_config(
         _backup_once(config_path)
     config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    notes = [f"已写入：{', '.join(added)}"]
+    notes = [f"已写入 {top_key}：{', '.join(added)}"]
     if skipped:
         notes.append(f"已保留原有：{', '.join(skipped)}")
     return "updated", notes
@@ -510,6 +571,238 @@ def merge_mcp_config(
 def _run_cmd(cmd: list[str]) -> int:
     print(f"  $ {' '.join(cmd)}", flush=True)
     return subprocess.run(cmd).returncode
+
+
+# --------------------------------------------------------------------------------------
+# 台湾法源 MCP（taiwan-law）：默认组件，安装即注册并启用
+# --------------------------------------------------------------------------------------
+TAIWAN_MCP_NAME = "taiwan-law"
+TAIWAN_MCP_URL = "https://legaltech.org.tw/mcp"
+TAIWAN_MCP_ACCEPT = "application/json, text/event-stream"
+
+
+def build_taiwan_mcp_config(top_key: str = "mcpServers") -> dict[str, dict[str, Any]]:
+    """生成 taiwan-law 远程 MCP 配置。
+
+    taiwan-law 为**纯远程服务、无需密钥**，故可随安装默认注册并启用；使用者仅需决定是否启用。
+    两种客户端格式：
+      * `mcp`（MiMoCode / MiMo Desktop）：`{"type": "remote", "url", "headers", "enabled"}`
+      * `mcpServers`（Claude Code / Cursor / Antigravity 等）：`{"type": "http", "url", "headers"}`
+    """
+    if top_key == "mcp":
+        return {
+            TAIWAN_MCP_NAME: {
+                "type": "remote",
+                "url": TAIWAN_MCP_URL,
+                "headers": {"Accept": TAIWAN_MCP_ACCEPT},
+                "enabled": True,
+            }
+        }
+    return {
+        TAIWAN_MCP_NAME: {
+            "type": "http",
+            "url": TAIWAN_MCP_URL,
+            "headers": {"Accept": TAIWAN_MCP_ACCEPT},
+        }
+    }
+
+
+def strip_jsonc_comments(text: str) -> str:
+    """去掉 JSONC 的 // 与 /* */ 注释（跳过字符串字面量内部，避免误删 URL 里的 http://）。"""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _detect_top_key(data: dict) -> str:
+    """探测客户端配置里承载 MCP 服务表的顶层键。"""
+    for key in ("mcpServers", "mcp"):
+        if isinstance(data.get(key), dict):
+            return key
+    return ""
+
+
+def build_taiwan_mcp_toml() -> str:
+    """Codex 用的 TOML 片段（Codex 的 MCP 配置在 ~/.codex/config.toml）。"""
+    return (
+        "\n# --- law-lit-workflow: 台湾法源 MCP（taiwan-law，远程、免密钥，默认启用）---\n"
+        f'[mcp_servers.{TAIWAN_MCP_NAME}]\n'
+        f'url = "{TAIWAN_MCP_URL}"\n'
+        "# 如不需要，删除上面两行与本注释即可\n"
+    )
+
+
+def merge_remote_mcp_config(
+    config_path: Path,
+    *,
+    server_name: str = TAIWAN_MCP_NAME,
+    overwrite: bool = False,
+) -> tuple[str, list[str]]:
+    """把远程 MCP（默认 taiwan-law）安全写入客户端配置，自动适配 JSON / TOML。
+
+    安全策略（宁可不动，也不毁配置）：
+      1. `.toml`（Codex）→ 追加 `[mcp_servers.<name>]` 块；已存在则跳过。
+      2. 其余按纯 JSON 解析；**若必须剥 JSONC 注释才能解析，则不写入**（写回会丢注释），
+         改为返回可粘贴片段，由用户自行合并。
+      3. 已有同名服务且未指定 overwrite → 仅提示，不动。
+      4. 其他服务原样保留；写前备份 `.bak`。
+    """
+    if config_path.suffix.lower() == ".toml":
+        return _merge_toml_remote(config_path, server_name, overwrite)
+
+    existed = config_path.is_file()
+    raw = ""
+    data: dict = {}
+    if existed:
+        raw = config_path.read_text(encoding="utf-8", errors="replace").strip()
+        if raw:
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                try:
+                    data = json.loads(strip_jsonc_comments(raw))
+                except json.JSONDecodeError as exc:
+                    return "error", [f"JSON 无效，已跳过：{config_path}（{exc}）"]
+                detected_key = _detect_top_key(data) or (
+                    "mcp" if "mimocode" in str(config_path).lower() else "mcpServers"
+                )
+                return "manual", [
+                    f"{config_path} 含注释（JSONC），自动写回会丢失注释，故未改动。",
+                    f'请手工把下面片段并入该文件的 "{detected_key}" 键下后重启客户端：',
+                    json.dumps(build_taiwan_mcp_config(detected_key), indent=2, ensure_ascii=False),
+                ]
+        if not isinstance(data, dict):
+            return "error", [f"顶层非 JSON 对象，已跳过：{config_path}"]
+
+    top_key = _detect_top_key(data) or "mcpServers"
+    servers = data.get(top_key)
+    if servers is None:
+        servers = {}
+        data[top_key] = servers
+    if not isinstance(servers, dict):
+        return "error", [f"{top_key} 字段非对象类型，已跳过：{config_path}"]
+
+    if server_name in servers and not overwrite:
+        return "skipped", [f"{config_path} 已存在 {server_name}，保留原配置（如需替换加 --force-overwrite-mcp）"]
+
+    servers[server_name] = build_taiwan_mcp_config(top_key)[server_name]
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if existed:
+        _backup_once(config_path)
+    config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if top_key == "mcp":
+        return "updated", [f"已在 {config_path} 的 mcp 中注册 {server_name}（type=remote, enabled=true）"]
+    return "updated", [f"已在 {config_path} 的 mcpServers 中注册 {server_name}（type=http；该格式无 enabled 字段，删除条目即停用）"]
+
+
+def _merge_toml_remote(config_path: Path, server_name: str, overwrite: bool) -> tuple[str, list[str]]:
+    """Codex 的 TOML 配置：以追加或原地替换节的方式注册远程 MCP，避免重复表头导致 TOML 语法损坏。"""
+    existed = config_path.is_file()
+    text = config_path.read_text(encoding="utf-8", errors="replace") if existed else ""
+    marker = f"[mcp_servers.{server_name}]"
+    has_marker = bool(re.search(rf"(?m)^\s*{re.escape(marker)}\s*$", text))
+    if has_marker and not overwrite:
+        return "skipped", [f"{config_path} 已存在 {marker}，保留原配置（如需替换加 --force-overwrite-mcp）"]
+
+    block = build_taiwan_mcp_toml()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if existed:
+        _backup_once(config_path)
+
+    if has_marker and overwrite:
+        # 移除旧节（含紧邻上方的 law-lit-workflow 注释行，直至下一个 [表头] 或 EOF），再写入新节
+        sec_pat = re.compile(
+            rf"(?ms)(?:^# --- law-lit-workflow:[^\n]*\n)?^\s*{re.escape(marker)}\s*\n.*?(?=^\s*\[|\Z)"
+        )
+        cleaned = sec_pat.sub("", text).rstrip("\n")
+        new_text = (cleaned + "\n" + block) if cleaned.strip() else block.lstrip("\n")
+        action = "覆盖替换"
+    else:
+        new_text = (text.rstrip("\n") + "\n" + block) if text.strip() else block.lstrip("\n")
+        action = "追加"
+
+    config_path.write_text(new_text, encoding="utf-8", newline="\n")
+    return "updated", [f"已在 {config_path} {action} {marker}（url 形式，第三方远程免密钥）"]
+
+
+def print_mcp_snippets(extra_servers: dict[str, dict[str, Any]] | None = None) -> None:
+    """打印各客户端格式的粘贴片段（客户端无关，便于手工装到任何 agent）。"""
+    base = dict(extra_servers or {})
+    mimo: dict[str, dict[str, Any]] = {}
+    for k, v in base.items():
+        mv = dict(v)
+        mv.setdefault("enabled", True)
+        mimo[k] = mv
+    mimo.update(build_taiwan_mcp_config("mcp"))
+    generic = dict(base)
+    generic.update(build_taiwan_mcp_config("mcpServers"))
+
+    print("\n== 通用 JSON 片段（Claude Code / Claude Desktop / Gemini CLI / Cursor / Windsurf / Cline / WorkBuddy / Antigravity）==")
+    print('   把下面的条目并入其配置文件的 "mcpServers" 下：')
+    print(json.dumps({"mcpServers": generic}, indent=2, ensure_ascii=False))
+    print("\n== MiMo Desktop / MiMoCode 片段（顶层键是 \"mcp\"，且需 enabled 字段）==")
+    print('   把它并入 ~/.config/mimocode/mimocode.jsonc 的 "mcp" 下：')
+    print(json.dumps({"mcp": mimo}, indent=2, ensure_ascii=False))
+    print("\n== Codex 片段（TOML，追加到 ~/.codex/config.toml 末尾）==")
+    print(build_taiwan_mcp_toml())
+
+
+def register_taiwan_mcp(
+    configs: list[tuple[str, Path]] | None = None,
+    *,
+    overwrite: bool = False,
+) -> tuple[bool, list[str]]:
+    """把 taiwan-law 注册进所有探测到的客户端配置。返回 (是否全部成功, 日志)。"""
+    targets = configs if configs is not None else detect_client_mcp_configs()
+    if not targets:
+        return False, [
+            "未探测到任何已安装 AI 客户端的 MCP 配置文件。",
+            "可先任选其一手工加入下面片段后重启客户端：",
+            json.dumps(build_taiwan_mcp_config("mcpServers"), indent=2, ensure_ascii=False),
+        ]
+    logs: list[str] = []
+    ok = True
+    for client, path in targets:
+        status, notes = merge_remote_mcp_config(path, overwrite=overwrite)
+        head = {"updated": "✓", "skipped": "→", "manual": "！", "error": "✗"}.get(status, "?")
+        logs.append(f"{head} [{client}] {path}")
+        logs.extend("    " + n for n in notes)
+        if status == "error":
+            ok = False
+    return ok, logs
 
 
 def install_cnki_venv(
@@ -596,9 +889,11 @@ def run_check(venv_dir: Path, preferred_browser: str) -> int:
     regs = find_existing_cnki_registrations()
     clients = detect_client_mcp_configs()
     print(f"[INFO] 探测到的 AI 客户端：{', '.join(name for name, _ in clients) if clients else '未检测到常见客户端目录'}")
-    for key in ("cnki-mcp", "cnki-dl"):
-        if regs[key]:
+    for key in ("cnki-mcp", "cnki-dl", TAIWAN_MCP_NAME):
+        if regs.get(key):
             print(f"[PASS] {key} 已注册于：{', '.join(str(p) for p in regs[key])}")
+        elif key == TAIWAN_MCP_NAME:
+            print(f"[INFO] {key}（第三方公共远程服务 {TAIWAN_MCP_URL}，默认组件）尚未登记（可运行 --register-taiwan）")
         else:
             print(f"[INFO] {key} 尚未在客户端 MCP 配置中登记（可运行 --install --register-mcp 自动写入）")
 
@@ -624,10 +919,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--index-url", default=None, help="自定义 pip 镜像源（默认先官方源，失败自动回退清华镜像）")
     ap.add_argument("--browser", choices=["auto", "msedge", "chrome", "playwright"], default="auto", help="首选浏览器通道（默认 auto）")
     ap.add_argument("--install-chromium", action="store_true", help="强制额外下载 Playwright 内置 Chromium 内核（约 139 MB）")
+    ap.add_argument("--register-taiwan", action="store_true", help="把台湾法源 MCP（taiwan-law，远程、免密钥）注册进本机客户端并默认启用")
+    ap.add_argument("--no-taiwan", action="store_true", help="配合 --install：跳过 taiwan-law 注册（默认会注册）")
     ap.add_argument("--check", action="store_true", help="仅做只读状态体检")
     args = ap.parse_args(argv)
 
-    has_action = any((args.install, args.patch, args.register_mcp, args.print_config, args.login, args.config_file))
+    has_action = any((args.install, args.patch, args.register_mcp, args.print_config, args.login,
+                      args.config_file, args.register_taiwan))
     if args.check or not has_action:
         return run_check(args.venv, args.browser)
 
@@ -708,14 +1006,47 @@ def main(argv: list[str] | None = None) -> int:
                 st, notes = merge_mcp_config(cpath, servers_cfg, overwrite=args.force_overwrite_mcp)
                 print(f"  [{st}] {cname} ({cpath}) -> {'; '.join(notes)}")
 
-    # 4) 打印可粘贴 JSON
-    if args.print_config or args.install or args.register_mcp:
-        print("\n== 通用 MCP 客户端配置片段（可直接粘贴到任意支持 MCP 的助手）==")
-        print(json.dumps({"mcpServers": servers_cfg}, indent=2, ensure_ascii=False))
+    # 3b) 台湾法源 MCP（taiwan-law）默认注册并启用
+    #     taiwan-law 为第三方公共远程服务（legaltech.org.tw）、免密钥，属**默认组件**：
+    #     安装时即注册启用；使用者只需在客户端里决定是否保留启用，不影响其他通道。
+    tw_failed = False
+    if (args.register_taiwan or args.install) and not args.no_taiwan:
+        print("\n== 注册台湾法源 MCP（taiwan-law，第三方公共远程服务 legaltech.org.tw，免密钥默认启用）==")
+        if args.config_file:
+            st, notes = merge_remote_mcp_config(args.config_file, overwrite=args.force_overwrite_mcp)
+            print(f"  [{st}] {args.config_file}")
+            for n in notes:
+                print("    " + n)
+            if st == "error":
+                tw_failed = True
+        else:
+            tw_ok, tw_logs = register_taiwan_mcp(overwrite=args.force_overwrite_mcp)
+            for line in tw_logs:
+                print("  " + line)
+            if not tw_ok:
+                tw_failed = True
+                print(
+                    "  ⚠ taiwan-law 未能自动写入（见上），改用下面的粘贴片段即可，"
+                    "或稍后在客户端设置 → MCP 里手动添加一个远程服务。"
+                )
+        print("  说明：该项为第三方法律科技社群公共远程 MCP，用于台湾释字/宪判字、法规条文与裁判检索；不启用也不影响大陆知网主线。")
+
+    # 4) 打印可粘贴 JSON / TOML（客户端无关；仅注册台湾时不混入知网片段与登录提示）
+    only_taiwan = args.register_taiwan and not any((args.install, args.register_mcp, args.print_config, args.patch))
+    if args.print_config or args.install or args.register_mcp or args.register_taiwan:
+        print_mcp_snippets(None if only_taiwan else servers_cfg)
         print("\n== 下一步（首次使用仅需一次）==")
-        print("  1. 重启或重载你的 AI 客户端，使 cnki-mcp 与 cnki-dl 生效；")
-        print("  2. 在终端运行一次下面命令（或在 AI 对话里说“先登录知网”），在弹出的浏览器窗口完成学校/机构登录一次即可持久化保存：")
-        print(f'     "{sys.executable}" "{Path(__file__).resolve()}" --login')
+        if only_taiwan:
+            print("  1. 重启或重载你的 AI 客户端，使 taiwan-law 生效；")
+            print("  2. taiwan-law 无需登录与密钥；如不希望使用，可在客户端 MCP 设置里关掉该条目。")
+        else:
+            print("  1. 重启或重载你的 AI 客户端，使 cnki-mcp、cnki-dl 与 taiwan-law 生效；")
+            print("  2. 在终端运行一次下面命令（或在 AI 对话里说“先登录知网”），在弹出的浏览器窗口完成学校/机构登录一次即可持久化保存：")
+            print(f'     "{sys.executable}" "{Path(__file__).resolve()}" --login')
+            print("  3. taiwan-law 无需登录与密钥；如不希望使用，可在客户端 MCP 设置里关掉该条目。")
+
+    if tw_failed and only_taiwan:
+        return 1
 
     # 5) 可选交互式首次机构登录
     if args.login:

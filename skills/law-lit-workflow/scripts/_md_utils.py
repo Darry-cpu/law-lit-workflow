@@ -27,6 +27,45 @@ PDF_HEADING_RE = re.compile(
 )
 PDF_TERMINAL = "。！？；：”’》」』）】…!?;:"
 
+# 乱码探测：PDF 字体缺少 ToUnicode 映射时（日本期刊 CID 字体、部分繁体扫描件常见），
+# 抽取结果会落到亚美尼亚文、希伯来文、泰文、卡纳达文、IPA 扩展等生僻区段。
+# 实测：pypdf 抽取的乱码日文稿生僻区段占比 73.4%，正常中日文稿 0.0%，阈值取 5% 足够区分。
+ODD_BLOCK_RE = re.compile(
+    r"[\u0250-\u02af\u0300-\u036f\u0370-\u03ff\u0400-\u04ff\u0530-\u058f\u0590-\u05ff"
+    r"\u0600-\u06ff\u0700-\u074f\u0780-\u07bf\u0900-\u097f\u0b00-\u0b7f\u0c00-\u0c7f"
+    r"\u0ce0-\u0cff\u0d00-\u0d7f\u0e00-\u0e7f\u10a0-\u10ff\u1d00-\u1dbf\u2200-\u22ff"
+    r"\ufb00-\ufb06]"
+)
+CJK_KANA_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff]")
+
+
+def garble_ratio(text: str) -> float:
+    """生僻区段字符占比（仅计非空白字符）；用于判定 PDF 文本抽取是否不可用。"""
+    chars = [c for c in (text or "") if not c.isspace()]
+    if not chars:
+        return 0.0
+    return sum(1 for c in chars if ODD_BLOCK_RE.match(c)) / len(chars)
+
+
+def cjk_ratio(text: str) -> float:
+    """汉字与假名占比，用于辅助判断中日文文档是否抽取正常。"""
+    chars = [c for c in (text or "") if not c.isspace()]
+    if not chars:
+        return 0.0
+    return sum(1 for c in chars if CJK_KANA_RE.match(c)) / len(chars)
+
+
+def garble_warning(text: str, threshold: float = 0.05) -> str:
+    """文本乱码预警；未超阈值返回空串。调用方应把该文件转 OCR 或换可复制版本，不得当引注底本。"""
+    ratio = garble_ratio(text)
+    if ratio < threshold:
+        return ""
+    return (
+        f"乱码预警：生僻区段字符占比 {ratio:.1%}（阈值 {threshold:.0%}），"
+        "PDF 字体疑似缺少 Unicode 映射。该文件不得作为阅读与引注底本，"
+        "请转 OCR 或改用原刊可复制版本重取，OCR 后须核对页图。"
+    )
+
 
 def strip_html_comments(text: str) -> str:
     """剥离行内及跨行 HTML 注释（如 <!-- parties: ... -->）。"""

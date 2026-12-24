@@ -95,13 +95,16 @@ check("SKILL.md 渐进式披露体积合规（< 30 KB）", sk_kb < 30.0, f"{sk_k
 need_refs = [
     "topic-redteam-guide.md",
     "journal-whitelist.json",
+    "foreign-journal-whitelist.json",
     "cnki-and-pdf-guide.md",
+    "comparative-sources-guide.md",
+    "zhongguofaxue-citation-guide.md",
     "polish-and-fidelity-guide.md",
     "word-and-rendering-guide.md",
     "conflict-resolutions.md",
 ]
 missing_refs = [r for r in need_refs if not (REF / r).is_file()]
-check("6 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
+check("9 份按需参考文件（references/）齐备", not missing_refs, f"缺 {missing_refs or '无'}")
 
 need_templates = [
     "topic-redteam-template.md",
@@ -114,13 +117,14 @@ check("4 份可复制模板（assets/）齐备", not missing_tpls, f"缺 {missin
 check("样例夹具齐备", SAMPLE_PDF.exists() and SAMPLE_MD.exists() and CARDS.is_dir())
 
 need_scripts = [
-    "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "cnki_preflight",
+    "setup_env", "setup_cnki_mcp", "topic_redteam", "journal_filter", "foreign_fetch", "ledger",
+    "cnki_preflight",
     "mdconvert", "pdfpages", "papercheck", "citecheck", "fidelitycheck", "gatecheck",
     "docxcheck", "md2docx", "fixquotes", "stripbold", "carddigest",
 ]
 found_scripts = {p.stem for p in SCR.glob("*.py") if not p.name.startswith("_")}
 check(
-    "16 个核心脚本与内部共享模块 _md_utils 随包分发",
+    "18 个核心脚本与内部共享模块 _md_utils 随包分发",
     set(need_scripts) <= found_scripts and (SCR / "_md_utils.py").is_file(),
     f"缺 {sorted(set(need_scripts) - found_scripts) or '无'}",
 )
@@ -909,6 +913,671 @@ try:
     check(
         "P9.5 逆向：单项缺陷（残留半角引号）阻断原子导出且不动上次合格 Word",
         rc_gc_fail != 0 and "[FAIL] 5. 中文引号核查" in o_gc_fail and _sha(docx_p1) == good_docx_sha_before,
+    )
+
+    # ==================================================================================
+    # 五、域外法源与《中国法学》五语种引注体例（v3.1 新增）
+    # ==================================================================================
+    print()
+    print("=" * 72)
+    print("五、域外法域隔离、五语种引注与证据定位")
+    print("=" * 72)
+
+    # 43) 台湾刊名归一化 + 国立字样提示
+    rc_tw, o_tw = run([
+        PY_MAIN, str(SCR / "journal_filter.py"),
+        "--region", "TW", "--check", "台大法学论丛", "國立臺灣大學法學論叢", "政大法学评论",
+    ])
+    check(
+        "P1 法域隔离：台湾刊名归一化为《中国法学》体例并提示去除国立字样",
+        rc_tw == 0
+        and "台大法学论丛 -> 规范名:「台大法学论丛」" in o_tw
+        and "需去除“国立/國立/中央”字样" in o_tw
+        and "政大法学评论 -> 规范名:「政大法学评论」" in o_tw,
+    )
+
+    # 44) 短缩写仅在本法域精确命中，子串绝不误中
+    rc_de, o_de = run([PY_MAIN, str(SCR / "journal_filter.py"), "--region", "DE", "--check", "JZ", "AG"])
+    rc_us, o_us = run([PY_MAIN, str(SCR / "journal_filter.py"), "--region", "US", "--check", "Harvard", "HLR"])
+    check(
+        "P1 法域隔离：短缩写 JZ/AG/HLR 精确命中，Harvard 等子串不误中",
+        rc_de == 0 and "JuristenZeitung" in o_de and "Die Aktiengesellschaft" in o_de
+        and rc_us == 0 and "HLR -> 规范名:「Harvard Law Review」" in o_us and "Harvard -> ✗ 未命中" in o_us,
+    )
+
+    # 45) 日本『法學』与大陆《法学》绝不混同
+    rc_all, o_all = run([PY_MAIN, str(SCR / "journal_filter.py"), "--region", "ALL", "--check", "法学", "法學"])
+    check(
+        "P1 跨法域隔离：日本『法學』不得与大陆《法学》混同",
+        rc_all == 0 and "法学 -> 规范名:「法学」 | 法域: CN" in o_all and "法學 -> 规范名:「法學」 | 法域: JP" in o_all,
+    )
+
+    # 46) 配比体检：分区计数、去重、剔除法条，且明确非放行条件
+    mix_csv = tmp / "mix_region.csv"
+    mix_csv.write_text(
+        "题名,作者,来源,发表时间,文献类型\n"
+        "大陆论文甲,张三,法学研究,2024,期刊\n"
+        "大陆论文乙,李四,中国法学,2023,期刊\n"
+        "大陆论文甲重复载体,张三,法学研究,2024,期刊\n"
+        "德国论文,Benjamin Vogel,Zeitschrift für die gesamte Strafrechtswissenschaft,2017,期刊\n"
+        "日本论文,於保不二雄,ジュリスト,2018,期刊\n"
+        "美国论文,Stephen J. Choi,Harvard Law Review,2003,期刊\n"
+        "台湾论文,林道一,台大法学论丛,2025,期刊\n"
+        "某法律条文,,中华人民共和国刑法,2020,法律\n",
+        encoding="utf-8",
+    )
+    rc_bud, o_bud = run([PY_MAIN, str(SCR / "journal_filter.py"), "--region", "ALL", "--input", str(mix_csv), "--budget-check"])
+    check(
+        "P1 配比体检：分区计数＋去重＋剔除法条，并声明非放行条件",
+        rc_bud == 0 and "去重后学术文献总数：7 篇" in o_bud and "台湾单列" in o_bud
+        and "不作为放行条件" in o_bud and "目录自检" in o_bud,
+    )
+
+    # 47) 域外抓取：未知域名必须拦截，且日志不写代理地址
+    rc_ff, o_ff = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "fetch",
+        "--region", "JP", "--url", "https://evil.example.com/a.pdf",
+        "--out-dir", str(tmp / "ff_out"), "--no-save",
+    ])
+    check(
+        "P2 域外抓取：未知域名拦截且仅记“是否走代理”",
+        rc_ff != 0 and "DOMAIN_NOT_ALLOWED" in o_ff and '"via_proxy"' in o_ff,
+    )
+
+    # 48/49) 域外导入：HTML 假 PDF 拦为待核、合法小 PDF 不因体积拒收；重复导入不重复编号
+    ff_in = tmp / "ff_in"
+    ff_in.mkdir()
+    (ff_in / "fake.pdf").write_bytes(b"<html><body>not a pdf</body></html>")
+    shutil.copy(SAMPLE_PDF, ff_in / "real_sample.pdf")
+    ff_ledger = tmp / "ff_plan" / "sources.md"
+    rc_imp1, o_imp1 = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "import",
+        "--region", "TW", "--import-dir", str(ff_in), "--ledger", str(ff_ledger),
+    ])
+    check(
+        "P2 域外导入：HTML 假 PDF 判待核，合法小 PDF 不因体积被拒",
+        rc_imp1 == 0 and "NOT_PDF" in o_imp1 and "偏小但不据此拒收" in o_imp1 and "原刊/仓储PDF已取" in o_imp1,
+    )
+    rc_imp2, o_imp2 = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "import",
+        "--region", "TW", "--import-dir", str(ff_in), "--ledger", str(ff_ledger),
+    ])
+    check(
+        "P2 域外导入：同一材料重复导入按 SHA-256 去重、不重复编号",
+        rc_imp2 == 0 and "DUPLICATE" in o_imp2 and "TW-D03" not in o_imp2,
+    )
+
+    # 50) 五语种引注正向
+    five_md = tmp / "five_lang.md"
+    five_md.write_text(
+        "# 五语种引注测试\n\n"
+        "论点一[^1]，论点二[^2]，论点三[^3]，论点四[^4]，论点五[^5]，论点六[^6]。\n\n"
+        "## 脚注\n\n"
+        "[^1]: 参见林道一：《人工智慧与侵权责任》，载《台大法学论丛》第54卷第2期（2025年），第33-58页。\n"
+        "[^2]: *See* Stephen J. Choi & Adam C. Pritchard, *Behavioral Economics and the SEC*, Stanford Law Review, Vol.56:1, p.1-73 (2003).\n"
+        "[^3]: vgl. Benjamin Vogel, Rechtsgüterschutz und Normgeltung, ZStW 129 (2017), S. 630.\n"
+        "[^4]: 於保不二雄「付加物及び従物と抵当権」民商法雑誌29巻5号（1954年）1頁以下参照。\n"
+        "[^5]: Voir Jean Rivero, *Les droits de l homme*, Revue du droit public, n° 3 (1998), p. 45.\n"
+        "[^6]: 参见张明楷：《刑法学》，法律出版社2021年版，第10页；*See* Stephen J. Choi, *Behavioral Economics*, Stanford Law Review, Vol.56:1, p.1 (2003).\n",
+        encoding="utf-8",
+    )
+    rc_five, o_five = run([PY_MAIN, str(SCR / "citecheck.py"), str(five_md)])
+    check("P8 五语种引注（中英德日法＋混排）正向全通过", rc_five == 0 and "全部通过" in o_five, o_five[-140:] if rc_five != 0 else "")
+
+    # 51) 台湾：卷期＋公元年不误判集刊；「國立」硬拦
+    tw_ok = tmp / "tw_ok.md"
+    tw_ok.write_text(
+        "# 标题\n\n论点[^1]。\n\n## 脚注\n\n"
+        "[^1]: 参见林道一：《人工智慧与侵权责任》，载《台大法学论丛》第47卷第4期（2018年），第33-58页。\n",
+        encoding="utf-8",
+    )
+    rc_twok, o_twok = run([PY_MAIN, str(SCR / "citecheck.py"), str(tw_ok)])
+    tw_bad = tmp / "tw_bad.md"
+    tw_bad.write_text(
+        "# 标题\n\n论点[^1]。\n\n## 脚注\n\n"
+        "[^1]: 参见國立臺灣大學法學論叢編輯委員會：《編輯說明》，載《國立臺灣大學法學論叢》第47卷第4期（2018年），第1-5页。\n",
+        encoding="utf-8",
+    )
+    rc_twbad, o_twbad = run([PY_MAIN, str(SCR / "citecheck.py"), str(tw_bad)])
+    check(
+        "P8 台湾引注：卷期＋公元年不误判集刊，「國立」字样硬拦",
+        rc_twok == 0 and "全部通过" in o_twok
+        and rc_twbad != 0 and "J 台湾文献出现禁用字样" in o_twbad,
+    )
+
+    # 52) 英文特规与混排句末标点
+    en_bad = tmp / "en_bad.md"
+    en_bad.write_text(
+        "# 标题\n\n论点一[^1]，论点二[^2]。\n\n## 脚注\n\n"
+        '[^1]: See "The Right to Privacy", Harvard Law Review, Vol.4:1, pp.193-220 (1890).\n'
+        "[^2]: 参见张明楷：《刑法学》，法律出版社2021年版，第10页；*See* Stephen J. Choi, *Behavioral Economics*, Stanford Law Review, Vol.56:1, p.1 (2003)。\n",
+        encoding="utf-8",
+    )
+    rc_en, o_en = run([PY_MAIN, str(SCR / "citecheck.py"), str(en_bad)])
+    check(
+        "P8 英文特规：拦截 pp. 与「加引号未斜体」，混排句末标点随末条语种",
+        rc_en != 0 and "K 英文页码未统一用 p." in o_en and "L 英文文章名应斜体且不加引号" in o_en
+        and "M 混排句末标点与末条语种不一致" in o_en,
+    )
+
+    # 53) 标点保护：不改西文撇号、西文引号、«» 与日文引号
+    fq_protect = tmp / "fq_protect.md"
+    protect_line = (
+        '[^1]: See "The Right to Privacy", Harvard Law Review, Vol.4:1, p.193 (1890); '
+        "参见 Harper's Weekly 与 L'État 的讨论。\n"
+    )
+    fq_protect.write_text(
+        "# 标题\n\n正文[^1]。\n\n## 脚注\n\n" + protect_line +
+        "[^2]: 参见«Les droits de l homme»的评论；另参「付加物及び従物」与『新訂担保物権法』。\n",
+        encoding="utf-8",
+    )
+    run([PY_MAIN, str(SCR / "fixquotes.py"), str(fq_protect)])
+    protected = fq_protect.read_text(encoding="utf-8")
+    check(
+        "P9 标点保护：不改西文撇号、西文引号、«» 与日文引号",
+        '"The Right to Privacy"' in protected and "Harper's" in protected and "L'État" in protected
+        and "«Les droits de l homme»" in protected and "「付加物及び従物」" in protected,
+    )
+
+    # 54) 稿本定位模式必须写入禁止冒充终刊页标记
+    ms_out = tmp / "manuscript_paged.md"
+    rc_ms, _ = run([
+        PY_MAIN, str(SCR / "pdfpages.py"), str(ms_out), str(SAMPLE_PDF),
+        "--start", "1", "--expect", "2", "--locator-mode", "manuscript",
+    ])
+    ms_text = ms_out.read_text(encoding="utf-8") if ms_out.exists() else ""
+    check(
+        "P3.5 稿本定位：manuscript 模式写入禁止冒充终刊印刷页标记",
+        rc_ms == 0 and "MANUSCRIPT_ONLY_DO_NOT_CITE_AS_VOR_PAGE" in ms_text and "印刷页 1" in ms_text,
+    )
+
+    # 55) 证据定位门控：非终刊版/未核定位不得写成终刊印刷页
+    ev_dir = tmp / "evcase"
+    (ev_dir / "plan").mkdir(parents=True)
+    ev_md = ev_dir / "paper.md"
+    ev_md.write_text("# 标题\n\n论点[^1]。\n\n## 脚注\n\n[^1]: 参见 JP-D01，第12页。\n", encoding="utf-8")
+    (ev_dir / "plan" / "evidence-map.md").write_text(
+        "| 状态 | 来源类别 | Source ID | AM | 发现 | 命题 | 注号槽 |\n|---|---|---|---|---|---|---|\n"
+        "| 【有据】 | 学术文献 | JP-D01 | AM | 甲 | 甲 | ① |\n",
+        encoding="utf-8",
+    )
+    ev_code = (
+        f"import sys, pathlib; sys.path.insert(0, r'{SCR}'); "
+        f"import gatecheck; "
+        f"errs = gatecheck.check_evidence_locators(pathlib.Path(r'{ev_md}')); "
+        f"assert errs, errs; "
+        f"print('BLOCKED')"
+    )
+    rc_ev, o_ev = run([PY_MAIN, "-c", ev_code])
+    (ev_dir / "plan" / "evidence-map.md").write_text(
+        "| 状态 | 来源类别 | Source ID | VoR | 发现 | 命题 | 注号槽 |\n|---|---|---|---|---|---|---|\n"
+        "| 【有据】 | 学术文献 | JP-D01 | VoR | 甲 | 甲 | ① |\n",
+        encoding="utf-8",
+    )
+    ev_code_ok = (
+        f"import sys, pathlib; sys.path.insert(0, r'{SCR}'); "
+        f"import gatecheck; "
+        f"errs = gatecheck.check_evidence_locators(pathlib.Path(r'{ev_md}')); "
+        f"assert not errs, errs; "
+        f"print('PASS')"
+    )
+    rc_ev_ok, o_ev_ok = run([PY_MAIN, "-c", ev_code_ok])
+    check(
+        "P9.5 证据定位：非终刊版配印刷页硬拦，VoR 条目正常放行",
+        rc_ev == 0 and "BLOCKED" in o_ev and rc_ev_ok == 0 and "PASS" in o_ev_ok,
+    )
+
+    # 56) 五语种脚注 Word 真斜体、无星号残留、终检一致
+    five_docx = tmp / "five_lang.docx"
+    run([PY_MAIN, str(SCR / "md2docx.py"), str(five_md), str(five_docx)])
+    ft_xml = ""
+    if five_docx.exists():
+        with zipfile.ZipFile(five_docx, "r") as z:
+            ft_xml = z.read("word/footnotes.xml").decode("utf-8")
+    ft_plain = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", ft_xml))
+    rc_dc5, o_dc5 = run([PY_MAIN, str(SCR / "docxcheck.py"), str(five_docx), "--source-md", str(five_md)])
+    check(
+        "P9 五语种脚注：Word 真斜体（<w:i/>）且无星号残留、终检一致",
+        "<w:i/>" in ft_xml and "*" not in ft_plain and rc_dc5 == 0 and "斜体" in o_dc5,
+        o_dc5[-140:] if rc_dc5 != 0 else "",
+    )
+
+    # 57) 台湾 MCP 结果入账（本机无法直连台湾官网时的主通道）
+    mcp_json = tmp / "tw_mcp_748.json"
+    mcp_json.write_text(
+        '{"case_id":"釋字第748號","case_number":"釋字第748號【同性二人婚姻自由案】",'
+        '"date":"中華民國 106年05月24日","issues":"婚姻章是否違反憲法第22條",'
+        '"main_text":"民法第4編親屬第2章婚姻規定，未使相同性別二人成立永久結合關係，於此範圍內與憲法保障婚姻自由及平等權之意旨有違。",'
+        '"has_reasoning":true,"source_url":"https://cons.judicial.gov.tw/docdata.aspx?fid=100&id=310929"}',
+        encoding="utf-8",
+    )
+    mcp_ledger = tmp / "tw_plan" / "sources.md"
+    rc_m1, o_m1 = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "source", "--region", "TW",
+        "--from-mcp", str(mcp_json), "--ledger", str(mcp_ledger),
+    ])
+    rc_m2, o_m2 = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "source", "--region", "TW",
+        "--from-mcp", str(mcp_json), "--ledger", str(mcp_ledger),
+    ])
+    ledger_text = mcp_ledger.read_text(encoding="utf-8") if mcp_ledger.exists() else ""
+    ledger_bytes = mcp_ledger.read_bytes() if mcp_ledger.exists() else b""
+    rc_mlc, o_mlc = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(mcp_ledger)])
+    check(
+        "P2 台湾 MCP 结果入账：TW-G 前缀编号、五态登记、去重、LF行尾且过 ledger check 可引",
+        rc_m1 == 0 and '"TW-G01"' in o_m1 and "仅开放HTML" in o_m1
+        and rc_m2 == 0 and "DUPLICATE" in o_m2 and "TW-G02" not in o_m2
+        and ledger_text.count("| TW-G01 |") == 1
+        and b"\r\n" not in ledger_bytes
+        and rc_mlc == 0 and "不可作为「有据」材料" not in o_mlc,
+        o_mlc[-160:] if rc_mlc != 0 else "",
+    )
+
+    # ==================================================================================
+    # 六、台账脚本化与域外记账纪律（v3.2 新增：来自真实事故）
+    # ==================================================================================
+    print()
+    print("=" * 72)
+    print("六、台账脚本化、域名放行与阅读覆盖度")
+    print("=" * 72)
+
+    # 57) ledger.py：合规台账应通过，且未取全文的学术文献判为不可引
+    led_ok = tmp / "ledger_ok.md"
+    led_ok.write_text(
+        "# 台账\n\n## 一、域外文献\n\n"
+        "| ID | 法域 | 文献 | 载体·出处 | 获取状态 | locator_type | read_coverage | 落地路径 | SHA-256 |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| DE-D01 | DE | 某专著 | Nomos 2024 | 仅元数据可核 | unverified | 仅元数据 | DOI 10.5/x | 非适用 |\n"
+        "| DE-R01 | DE | BGH I ZR 155/21 | ECLI:DE:BGH:2023:1 | 全文已取并已核 | rn | 仅关键说理段 Rn.35–42 | DE/R01.md | 非适用 |\n"
+        "| JP-D01 | JP | 木村敦 2022 | 危機管理学研究 第6号 | 原刊/仓储PDF已取 | print_page | 全篇通读 | JP/D01.pdf | abc123 |\n",
+        encoding="utf-8",
+    )
+    rc_lc, o_lc = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(led_ok)])
+    check(
+        "P2 台账校验：合规台账通过，未取全文/仅元数据者判为不可引",
+        rc_lc == 0 and "不可作为「有据」材料的条目 1 项" in o_lc and "DE-D01" in o_lc and "DE-R01" not in o_lc,
+        o_lc[-160:] if rc_lc != 0 else "",
+    )
+
+    # 58) ledger.py 逆向：ID 重复、列数错位、locator 写「待确认」必须硬拦
+    led_bad = tmp / "ledger_bad.md"
+    led_bad.write_text(
+        "# 台账\n\n"
+        "| ID | 法域 | 文献 | 出处 | 获取状态 | locator_type |\n"
+        "|---|---|---|---|---|---|\n"
+        "| DE-R01 | DE | 判决甲 | X | 原刊/仓储PDF已取 | rn |\n"
+        "| DE-R01 | DE | 判决乙 | Y | 原刊/仓储PDF已取 | print_page（待确认） |\n"
+        "| XX-9 | DE | 前缀非法 | Z | 原刊/仓储PDF已取 | rn | 多出一列 |\n",
+        encoding="utf-8",
+    )
+    rc_lb, o_lb = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(led_bad)])
+    check(
+        "P2 台账逆向：ID 重复/列数错位/ID 前缀非法/locator 写待确认 均硬拦",
+        rc_lb != 0 and "ID 重复" in o_lb and "列数" in o_lb and "不合规" in o_lb and "未核实应记 unverified" in o_lb,
+    )
+
+    # 59) ledger.py：CRLF→LF 归一化 + upsert 新增/更新且列数不错位
+    led_crlf = tmp / "ledger_crlf.md"
+    led_crlf.write_bytes(
+        ("# 台账\r\n\r\n| ID | 法域 | 获取状态 | read_coverage |\r\n|---|---|---|---|\r\n"
+         "| JP-D01 | JP | 原刊/仓储PDF已取 | 全篇通读 |\r\n").encode("utf-8")
+    )
+    rc_nz, o_nz = run([PY_MAIN, str(SCR / "ledger.py"), "normalize", str(led_crlf)])
+    raw_after = led_crlf.read_bytes()
+    rc_up, o_up = run([
+        PY_MAIN, str(SCR / "ledger.py"), "upsert", str(led_crlf),
+        "--id", "JP-D02", "--set", "法域=JP", "--set", "获取状态=原刊/仓储PDF已取",
+        "--set", "read_coverage=仅关键说理段",
+    ])
+    rc_up2, o_up2 = run([
+        PY_MAIN, str(SCR / "ledger.py"), "upsert", str(led_crlf),
+        "--id", "JP-D01", "--set", "read_coverage=全篇通读（已复核）",
+    ])
+    led_after = led_crlf.read_text(encoding="utf-8")
+    rc_ck2, o_ck2 = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(led_crlf)])
+    check(
+        "P2 台账维护：CRLF 归一为 LF，upsert 新增与更新行且列数对齐",
+        rc_nz == 0 and b"\r\n" not in raw_after
+        and rc_up == 0 and rc_up2 == 0 and rc_ck2 == 0
+        and "JP-D02" in led_after and "已复核" in led_after,
+        o_ck2[-140:] if rc_ck2 != 0 else "",
+    )
+
+    # 60) foreign_fetch 域名规则：学术机构后缀放行、伪造域名仍拒、--allow-domain 显式放行
+    dom_code = (
+        f"import sys; sys.path.insert(0, r'{SCR}'); import foreign_fetch as ff; "
+        f"assert ff.check_domain('https://www.crm.nihon-u.ac.jp/a.pdf')[0]; "
+        f"assert ff.check_domain('https://nihon-u.repo.nii.ac.jp/a.pdf')[0]; "
+        f"assert not ff.check_domain('https://evil.example.com/a.pdf')[0]; "
+        f"assert not ff.check_domain('https://kns.cnki.net.evil.com/a.pdf')[0]; "
+        f"print('OK')"
+    )
+    rc_dom, o_dom = run([PY_MAIN, "-c", dom_code])
+    rc_ad, o_ad = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "fetch", "--region", "JP",
+        "--url", "https://portal.example-univ.ac.uk/p.pdf", "--out-dir", str(tmp / "ff_allow"),
+        "--no-save", "--allow-domain", "portal.example-univ.ac.uk",
+    ])
+    rc_no, o_no = run([
+        PY_MAIN, str(SCR / "foreign_fetch.py"), "fetch", "--region", "JP",
+        "--url", "https://portal.example-univ.ac.uk/p.pdf", "--out-dir", str(tmp / "ff_allow"),
+        "--no-save",
+    ])
+    check(
+        "P2 域名规则：学术机构后缀放行、伪造域名拒、--allow-domain 显式放行并存补救提示",
+        rc_dom == 0 and "OK" in o_dom
+        and rc_no != 0 and "DOMAIN_NOT_ALLOWED" in o_no and "--allow-domain" in o_no
+        and "DOMAIN_NOT_ALLOWED" not in o_ad,
+    )
+
+    # 61) 回归：foreign_fetch._pdf_text 正常调用 io.BytesIO 且 URL 脱敏不泄漏 api_key
+    ff_reg_code = (
+        f"import sys, pathlib; sys.path.insert(0, r'{SCR}'); import foreign_fetch as ff; "
+        f"txt = ff._pdf_text(pathlib.Path(r'{SAMPLE_PDF}').read_bytes()); "
+        f"assert len(txt) > 0; "
+        f"red = ff._redact_url('https://content.openalex.org/works/W1.pdf?api_key=SECRET123&x=1'); "
+        f"assert 'SECRET123' not in red and 'api_key=***' in red; print('OK')"
+    )
+    rc_ffr, o_ffr = run([PY_MAIN, "-c", ff_reg_code])
+    check(
+        "回归：foreign_fetch._pdf_text 支持 pypdf 内存读取且 URL 脱敏不泄 api_key",
+        rc_ffr == 0 and "OK" in o_ffr,
+        o_ffr[-140:] if rc_ffr != 0 else "",
+    )
+
+    # 62) 回归：citecheck 识别美国含 § 法条与域外一手判例（不误判德语/不误报漏参见），且不误杀「中共中央」
+    cc_reg_md = tmp / "cc_reg.md"
+    cc_reg_md.write_text(
+        "# 测试\n\n"
+        "美国行政程序法设有明确规则。[^1] 德国宪法法院亦有经典裁判。[^2] 大陆政策文件与台湾文献同注。[^3]\n\n"
+        "[^1]: Administrative Procedure Act § 6, 5 U.S.C. § 555 (2006).\n"
+        "[^2]: BVerfGE 75, 369 (380).\n"
+        "[^3]: 《中共中央关于全面推进依法治国若干重大问题的决定》，2014年10月23日通过；参见林道一：《民法论》，载《台大法学论丛》第47卷第4期（2018年），第12页。\n",
+        encoding="utf-8",
+    )
+    rc_ccr, o_ccr = run([PY_MAIN, str(SCR / "citecheck.py"), str(cc_reg_md)])
+    check(
+        "回归：citecheck 正确放行美国 § 法条、德美一手判例及「中共中央」非台湾禁词",
+        rc_ccr == 0,
+        o_ccr[-160:] if rc_ccr != 0 else "",
+    )
+
+    # 63) 回归：gatecheck 按列解析 evidence-map，不因德语介词 am 或法条「非适用」误拦
+    em_reg = tmp / "em_reg.md"
+    em_reg.write_text(
+        "| 状态 | 来源类别 | Source ID | 标准引注句柄 | 效力状态 | version_type | locator_type | retrieval_status | 页码 |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| 【有据】 | 法令 | DE-L01 | § 823 BGB (abgerufen am 10. Oktober 2026) | 现行 | 非适用 | clause | 仅开放HTML | § 823 |\n"
+        "| 【有据】 | 学术文献 | US-D01 | Smith (2025) | 终刊 | AM | unverified | 待人工下载/核验 | p. 12 |\n",
+        encoding="utf-8",
+    )
+    md_em_ok = tmp / "md_em_ok.md"
+    md_em_ok.write_text("正文。[^1]\n\n[^1]: DE-L01 第823页\n", encoding="utf-8")
+    md_em_bad = tmp / "md_em_bad.md"
+    md_em_bad.write_text("正文。[^1]\n\n[^1]: US-D01, p. 12.\n", encoding="utf-8")
+    gc_reg_code = (
+        f"import sys, pathlib; sys.path.insert(0, r'{SCR}'); import gatecheck as gc; "
+        f"e_ok = gc.check_evidence_locators(pathlib.Path(r'{md_em_ok}'), pathlib.Path(r'{em_reg}')); "
+        f"e_bad = gc.check_evidence_locators(pathlib.Path(r'{md_em_bad}'), pathlib.Path(r'{em_reg}')); "
+        f"assert not e_ok, e_ok; assert len(e_bad) == 1, e_bad; print('OK')"
+    )
+    rc_gcr, o_gcr = run([PY_MAIN, "-c", gc_reg_code])
+    check(
+        "回归：gatecheck 按列解析 evidence-map（不误杀德语 am/法条非适用，且拦截外文 p. 页码）",
+        rc_gcr == 0 and "OK" in o_gcr,
+        o_gcr[-140:] if rc_gcr != 0 else "",
+    )
+
+    # 64) 回归：journal_filter --input 模式正确传入期刊类型 jtype 以识别实务/商业刊评审状态
+    jf_pr_csv = tmp / "jf_pr.csv"
+    jf_pr_csv.write_text(
+        "title,author,journal,year,type\n"
+        "German Practice,Max Mustermann,NJW,2024,Article\n"
+        "Japanese Commercial,山田太郎,ジュリスト,2024,Article\n"
+        "US Flagship,Jane Doe,Harvard Law Review,2024,Article\n",
+        encoding="utf-8",
+    )
+    jf_pr_out = tmp / "jf_pr_kept.json"
+    rc_jfp, _ = run([
+        PY_MAIN, str(SCR / "journal_filter.py"), "--region", "ALL",
+        "--input", str(jf_pr_csv), "--output", str(jf_pr_out),
+    ])
+    jf_pr_data = json.loads(jf_pr_out.read_text(encoding="utf-8")) if jf_pr_out.exists() else []
+    pr_by_j = {x["canonical_journal"]: x.get("peer_review", "") for x in jf_pr_data}
+    check(
+        "回归：journal_filter --input 正确区分德/日实务商业刊与美旗舰刊同行评审状态",
+        rc_jfp == 0
+        and "非同行评审" in pr_by_j.get("Neue Juristische Wochenschrift", "")
+        and "非同行评审" in pr_by_j.get("ジュリスト", "")
+        and "名单标注为学术类" in pr_by_j.get("Harvard Law Review", ""),
+        str(pr_by_j),
+    )
+
+    # 65) 回归：carddigest 抽取第 9 节时不因 ### 9.1 / 9.2 / 9.3 互相覆盖丢失内容
+    cd_dir = tmp / "cd_cards"
+    cd_dir.mkdir()
+    (cd_dir / "DE-J01_精读卡.md").write_text(
+        "# DE-J01\n\n## 0. 题录\n元数据\n\n## 9. 域外裁判专用节\n\n"
+        "### 9.1 定位方式\n边码 Rn. 35 命题甲\n\n### 9.2 语境限度\n仅借用思考方式\n\n### 9.3 获取路径\n官方 API\n",
+        encoding="utf-8",
+    )
+    cd_out = tmp / "cd_digest.md"
+    rc_cd, _ = run([PY_MAIN, str(SCR / "carddigest.py"), str(cd_dir), "-o", str(cd_out), "--sections", "0,9"])
+    cd_txt = cd_out.read_text(encoding="utf-8") if cd_out.exists() else ""
+    check(
+        "回归：carddigest 抽取第 9 节完整保留 9.1/9.2/9.3 三小节不被覆盖",
+        rc_cd == 0 and "边码 Rn. 35" in cd_txt and "仅借用思考方式" in cd_txt and "官方 API" in cd_txt,
+    )
+
+    # 66) 回归：ledger check 兼容规范五态「仅开放HTML」与「Source ID」非首列 upsert
+    led_html = tmp / "led_html.md"
+    led_html.write_text(
+        "| 状态 | Source ID | 法域 | 获取状态 | locator_type |\n"
+        "|---|---|---|---|---|\n"
+        "| 【有据】 | DE-L01 | DE | 仅开放HTML | clause |\n",
+        encoding="utf-8",
+    )
+    rc_lh1, o_lh1 = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(led_html)])
+    rc_lh2, _ = run([
+        PY_MAIN, str(SCR / "ledger.py"), "upsert", str(led_html),
+        "--id", "JP-L01", "--set", "状态=【有据】", "--set", "法域=JP",
+        "--set", "获取状态=仅开放HTML", "--set", "locator_type=clause",
+    ])
+    rc_lh3, o_lh3 = run([PY_MAIN, str(SCR / "ledger.py"), "check", str(led_html)])
+    check(
+        "回归：ledger.py 正确识别「仅开放HTML」且支持非首列 Source ID 的 upsert",
+        rc_lh1 == 0 and rc_lh2 == 0 and rc_lh3 == 0 and "JP-L01" in led_html.read_text(encoding="utf-8"),
+        (o_lh1 + o_lh3)[-160:] if (rc_lh1 != 0 or rc_lh3 != 0) else "",
+    )
+
+    # ==================================================================================
+    # 七、taiwan-law 默认组件的客户端无关注册（v3.3 新增）
+    # ==================================================================================
+    print()
+    print("=" * 72)
+    print("七、台湾法源 MCP 默认注册（MiMo / Claude / Codex 等客户端无关）")
+    print("=" * 72)
+
+    # 61) 客户端探测：假 home 下放各家配置，应全部识别（含 Codex 的 TOML、MiMo 的 jsonc）
+    fake_home = tmp / "fakehome"
+    (fake_home / ".config" / "mimocode").mkdir(parents=True)
+    (fake_home / ".config" / "mimocode" / "mimocode.jsonc").write_text('{"mcp": {}}', encoding="utf-8")
+    (fake_home / ".codex").mkdir(parents=True)
+    (fake_home / ".codex" / "config.toml").write_text('[mcp_servers.x]\ncommand = "y"\n', encoding="utf-8")
+    (fake_home / ".gemini" / "config").mkdir(parents=True)
+    (fake_home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    (fake_home / ".cursor").mkdir(parents=True)
+    (fake_home / ".cursor" / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    detect_code = (
+        f"import sys; sys.path.insert(0, r'{SCR}'); import setup_cnki_mcp as scm;"
+        f"from pathlib import Path;"
+        f"got = dict(scm.detect_client_mcp_configs(Path(r'{fake_home}')));"
+        f"names = ' | '.join(got.keys());"
+        f"assert any('MiMo' in k for k in got), names;"
+        f"assert any('Codex' in k for k in got), names;"
+        f"assert any('Antigravity' in k for k in got), names;"
+        f"assert any('Cursor' in k for k in got), names;"
+        f"print('OK', names)"
+    )
+    rc_det, o_det = run([PY_MAIN, "-c", detect_code])
+    check(
+        "P2 客户端探测：MiMo/Codex/Antigravity/Cursor 配置均被识别（客户端无关）",
+        rc_det == 0 and "OK" in o_det and "Codex" in o_det,
+        o_det[-160:] if rc_det != 0 else "",
+    )
+
+    # 62) 四种写入情形：通用 JSON、MiMo 的 mcp 键、Codex TOML、带注释 JSONC 拒写；且幂等
+    reg_dir = tmp / "regcase"
+    reg_dir.mkdir()
+    reg_code = f'''
+import sys, json, pathlib
+sys.path.insert(0, r"{SCR}")
+import setup_cnki_mcp as scm
+d = pathlib.Path(r"{reg_dir}")
+
+# 通用 mcpServers：追加且保留原有服务
+p1 = d / "generic.json"
+p1.write_text(json.dumps({{"mcpServers": {{"other": {{"command": "x"}}}}}}), encoding="utf-8")
+st1, _ = scm.merge_remote_mcp_config(p1)
+d1 = json.loads(p1.read_text(encoding="utf-8"))
+assert st1 == "updated" and "other" in d1["mcpServers"] and "taiwan-law" in d1["mcpServers"], (st1, d1)
+assert d1["mcpServers"]["taiwan-law"]["type"] == "http", d1
+
+# MiMo：顶层 mcp 键 + type=remote + enabled
+p2 = d / "mimo.jsonc"
+p2.write_text(json.dumps({{"mcp": {{"cnki-mcp": {{"command": "y"}}}}}}), encoding="utf-8")
+st2, _ = scm.merge_remote_mcp_config(p2)
+d2 = json.loads(p2.read_text(encoding="utf-8"))
+assert st2 == "updated" and "cnki-mcp" in d2["mcp"], (st2, d2)
+t = d2["mcp"]["taiwan-law"]
+assert t["type"] == "remote" and t["enabled"] is True, t
+
+# Codex TOML：追加块 + 幂等
+p3 = d / "config.toml"
+p3.write_text('[mcp_servers.existing]\\ncommand = "z"\\n', encoding="utf-8")
+st3, _ = scm.merge_remote_mcp_config(p3)
+txt = p3.read_text(encoding="utf-8")
+assert st3 == "updated" and "[mcp_servers.taiwan-law]" in txt and "[mcp_servers.existing]" in txt, txt
+st3b, _ = scm.merge_remote_mcp_config(p3)
+assert st3b == "skipped", st3b
+
+# 带注释 JSONC：必须拒写且零改动
+p4 = d / "commented.jsonc"
+p4.write_text('{{\\n  // 注释\\n  "mcp": {{}}\\n}}\\n', encoding="utf-8")
+before = p4.read_text(encoding="utf-8")
+st4, notes4 = scm.merge_remote_mcp_config(p4)
+assert st4 == "manual" and p4.read_text(encoding="utf-8") == before, (st4, notes4)
+print("OK")
+'''
+    rc_reg, o_reg = run([PY_MAIN, "-c", reg_code])
+    check(
+        "P2 默认注册：JSON/ MiMo mcp 键 / Codex TOML 均写入且保留原服务，带注释 JSONC 拒写",
+        rc_reg == 0 and "OK" in o_reg,
+        o_reg[-200:] if rc_reg != 0 else "",
+    )
+
+    # 63) 安装脚本默认带台湾：--no-taiwan 开关存在，且 --register-taiwan 已被接入
+    rc_h1, o_h1 = run([PY_MAIN, str(SCR / "setup_env.py"), "--help"])
+    rc_h2, o_h2 = run([PY_MAIN, str(SCR / "setup_cnki_mcp.py"), "--help"])
+    check(
+        "P2 默认组件：安装默认注册 taiwan-law，并可按需 --no-taiwan 跳过",
+        rc_h1 == 0 and "--no-taiwan" in o_h1
+        and rc_h2 == 0 and "--register-taiwan" in o_h2 and "--no-taiwan" in o_h2,
+    )
+
+    # 64) 回归：Codex TOML --force-overwrite-mcp 原地替换节，绝不写出重复表头损坏 TOML
+    toml_ov_code = f'''
+import sys, pathlib, tomllib
+sys.path.insert(0, r"{SCR}")
+import setup_cnki_mcp as scm
+p = pathlib.Path(r"{reg_dir}") / "codex_overwrite.toml"
+p.write_text('[mcp_servers.a]\\ncommand = "a"\\n\\n[mcp_servers.taiwan-law]\\nurl = "https://old.example/mcp"\\n\\n[mcp_servers.b]\\ncommand = "b"\\n', encoding="utf-8")
+st, _ = scm.merge_remote_mcp_config(p, overwrite=True)
+txt = p.read_text(encoding="utf-8")
+parsed = tomllib.loads(txt)
+assert st == "updated", st
+assert txt.count("[mcp_servers.taiwan-law]") == 1, txt
+assert parsed["mcp_servers"]["taiwan-law"]["url"] == scm.TAIWAN_MCP_URL, parsed
+assert "a" in parsed["mcp_servers"] and "b" in parsed["mcp_servers"], parsed
+print("OK")
+'''
+    rc_tov, o_tov = run([PY_MAIN, "-c", toml_ov_code])
+    check(
+        "回归：Codex TOML 强制覆盖原地替换节，无重复表头且可通过 tomllib 解析",
+        rc_tov == 0 and "OK" in o_tov,
+        o_tov[-160:] if rc_tov != 0 else "",
+    )
+
+    # 65) 回归：merge_mcp_config 不损坏 Codex TOML 与含注释 JSONC，且 MiMo 写入 mcp 不注入 mcpServers
+    mc_safe_code = f'''
+import sys, json, pathlib
+sys.path.insert(0, r"{SCR}")
+import setup_cnki_mcp as scm
+d = pathlib.Path(r"{reg_dir}")
+srv = {{"cnki-mcp": {{"command": "cnki-mcp"}}}}
+
+p_toml = d / "safe_codex.toml"
+p_toml.write_text('[mcp_servers.x]\\ncommand = "x"\\n', encoding="utf-8")
+st_t, _ = scm.merge_mcp_config(p_toml, srv)
+assert st_t == "manual" and p_toml.read_text(encoding="utf-8").startswith("[mcp_servers.x]"), st_t
+
+p_jc = d / "safe_comment.jsonc"
+p_jc.write_text('{{\\n  // keep me\\n  "mcp": {{}}\\n}}\\n', encoding="utf-8")
+st_jc, _ = scm.merge_mcp_config(p_jc, srv)
+assert st_jc == "manual" and "// keep me" in p_jc.read_text(encoding="utf-8"), st_jc
+
+p_mimo = d / "safe_mimo.json"
+p_mimo.write_text(json.dumps({{"mcp": {{"other": {{"type": "remote"}}}}}}), encoding="utf-8")
+st_m, _ = scm.merge_mcp_config(p_mimo, srv)
+dm = json.loads(p_mimo.read_text(encoding="utf-8"))
+assert st_m == "updated" and "mcpServers" not in dm and "cnki-mcp" in dm["mcp"] and dm["mcp"]["cnki-mcp"]["enabled"] is True, dm
+print("OK")
+'''
+    rc_mcs, o_mcs = run([PY_MAIN, "-c", mc_safe_code])
+    check(
+        "回归：merge_mcp_config 保护 TOML 与带注释 JSONC，MiMo 写入 mcp 键不污染 mcpServers",
+        rc_mcs == 0 and "OK" in o_mcs,
+        o_mcs[-180:] if rc_mcs != 0 else "",
+    )
+
+    # 66) 回归：非 MiMo 带注释 JSONC 提示 mcpServers/http 格式；find_existing_cnki_registrations 检出三类配置里的 taiwan-law
+    det_tw_code = f'''
+import sys, pathlib
+sys.path.insert(0, r"{SCR}")
+import setup_cnki_mcp as scm
+d = pathlib.Path(r"{reg_dir}")
+p_cur = d / "cursor_commented.json"
+p_cur.write_text('{{\\n  // cursor comment\\n  "mcpServers": {{}}\\n}}\\n', encoding="utf-8")
+st_c, notes_c = scm.merge_remote_mcp_config(p_cur)
+joined = "\\n".join(notes_c)
+assert st_c == "manual" and '"mcpServers"' in joined and '"type": "http"' in joined and '"remote"' not in joined, notes_c
+
+fh = d / "fh_tw_scan"
+(fh / ".config" / "mimocode").mkdir(parents=True)
+(fh / ".config" / "mimocode" / "mimocode.jsonc").write_text('// c\\n{{"mcp": {{"taiwan-law": {{"type": "remote"}}}}}}\\n', encoding="utf-8")
+(fh / ".codex").mkdir(parents=True)
+(fh / ".codex" / "config.toml").write_text('[mcp_servers.taiwan-law]\\nurl = "https://legaltech.org.tw/mcp"\\n', encoding="utf-8")
+regs = scm.find_existing_cnki_registrations(fh)
+assert len(regs.get("taiwan-law", [])) == 2, regs
+print("OK")
+'''
+    rc_dtw, o_dtw = run([PY_MAIN, "-c", det_tw_code])
+    check(
+        "回归：非 MiMo 注释 JSONC 返回 http 片段，且跨 JSONC/TOML 准确探测 taiwan-law 注册",
+        rc_dtw == 0 and "OK" in o_dtw,
+        o_dtw[-180:] if rc_dtw != 0 else "",
+    )
+
+    # 67) 回归：setup_env.py 透传 --no-taiwan 防重复注册，且 --register-taiwan 遇坏 JSON 返回非零退出码
+    bad_json_cfg = reg_dir / "broken.json"
+    bad_json_cfg.write_text("{broken json", encoding="utf-8")
+    rc_bt, _ = run([
+        PY_MAIN, str(SCR / "setup_cnki_mcp.py"), "--register-taiwan", "--config-file", str(bad_json_cfg),
+    ])
+    setup_env_src = (SCR / "setup_env.py").read_text(encoding="utf-8")
+    check(
+        "回归：setup_env 调知网安装透传 --no-taiwan（唯一入口），且单跑 --register-taiwan 失败返回非零",
+        rc_bt != 0 and '"--register-mcp", "--no-taiwan"' in setup_env_src,
     )
 
 finally:

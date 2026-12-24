@@ -31,12 +31,19 @@ ALLOWED_BOLD_LABELS = ("摘要：", "关键词：")
 MD_LEAK_RE = re.compile(r"(\*\*|####\s|\[\^\d+\]|\[[^\]]+\]\(https?://[^)]+\)|<!--)")
 LABEL_LINE = re.compile(r"^\*\*\s*(摘\s*要|关\s*键\s*词)\s*[：:]?\s*\*\*\s*[：:]?\s*(.*)$")
 TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$")
-TOKEN_RE = re.compile(r"(\*\*.+?\*\*|\[\^\d+\])")
+TOKEN_RE = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|\[\^\d+\])")
 MARK_RE = re.compile(r"\[\^(\d+)\]")
 
 
 def _norm_ws(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "")).strip()
+
+
+def _strip_inline_marks(text: str) -> str:
+    """剥离行内 Markdown 标记（**粗体**、*斜体*、孤立星号），与导出端行内解析保持一致。"""
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", text or "", flags=re.S)
+    t = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"\1", t)
+    return t.replace("*", "")
 
 
 def _parse_inline_md(text: str) -> tuple[str, list[tuple[int, int]]]:
@@ -49,6 +56,10 @@ def _parse_inline_md(text: str) -> tuple[str, list[tuple[int, int]]]:
             continue
         if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
             seg = tok[2:-2]
+            plain_parts.append(seg)
+            offset += len(seg)
+        elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+            seg = tok[1:-1]
             plain_parts.append(seg)
             offset += len(seg)
         elif MARK_RE.fullmatch(tok):
@@ -268,9 +279,10 @@ def verify_docx_against_markdown(
         )
     else:
         for fid in sorted(exp_fns):
-            if _norm_ws(exp_fns[fid]) != _norm_ws(act_fns[fid]):
+            exp_plain = _strip_inline_marks(exp_fns[fid])
+            if _norm_ws(exp_plain) != _norm_ws(act_fns[fid]):
                 errors.append(
-                    f"DOCX_FOOTNOTE_MISMATCH: 脚注 [^{fid}] 文本不一致（源「{exp_fns[fid][:24]}…」vs Word「{act_fns[fid][:24]}…」）"
+                    f"DOCX_FOOTNOTE_MISMATCH: 脚注 [^{fid}] 文本不一致（源「{exp_plain[:24]}…」vs Word「{act_fns[fid][:24]}…」）"
                 )
 
     return errors
@@ -349,6 +361,27 @@ def main() -> int:
             if ft_leaks:
                 print(f"✗ 脚注中存在未解析的 Markdown 符号残留：{sorted(set(ft_leaks))}")
                 ok = False
+
+            # 脚注真斜体核对：*斜体* 必须落成 <w:i/>，且不得残留半角星号
+            star_left = ft_text.count("*")
+            ital_runs = len(re.findall(r"<w:i\s*/>", ft))
+            ital_expected = 0
+            if a.source_md is not None and a.source_md.is_file():
+                try:
+                    _, _, md_defs = _expected_from_markdown(a.source_md)
+                    ital_expected = sum(
+                        len(re.findall(r"(?<!\*)\*[^*\n]+?\*(?!\*)", t)) for t in md_defs.values()
+                    )
+                except Exception:  # noqa: BLE001
+                    ital_expected = 0
+            if star_left:
+                print(f"✗ 脚注中残留半角星号 {star_left} 个（Markdown 斜体未解析）")
+                ok = False
+            elif ital_expected and ital_runs < ital_expected:
+                print(f"✗ 脚注真斜体不足：源稿需 {ital_expected} 段斜体，Word 中仅 {ital_runs} 段 <w:i/>")
+                ok = False
+            else:
+                print(f"脚注真斜体核对：Word 中 <w:i/> {ital_runs} 段，源稿预期 {ital_expected} 段，无星号残留  OK")
 
         if a.source_md is not None:
             sync_errs = verify_docx_against_markdown(a.source_md, doc_xml_bytes, ft_xml_bytes)

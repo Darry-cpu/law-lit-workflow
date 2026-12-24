@@ -50,7 +50,10 @@ LABEL_LINE = re.compile(r"^\*\*\s*(摘\s*要|关\s*键\s*词)\s*[：:]?\s*\*\*\s
 TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$")
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-TOKEN = re.compile(r"(\*\*.+?\*\*|\[\^\d+\])")
+# 行内标记：**粗体** / *斜体*（英文文章名、*See*、*v.*、法文书刊名）/ [^n] 脚注引用
+TOKEN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|\[\^\d+\])")
+ITALIC_TOKEN = re.compile(r"^\*[^*\n]+?\*$")
+BOLD_TOKEN = re.compile(r"^\*\*.+?\*\*$")
 
 
 def extract_body_and_defs(text: str) -> tuple[list[str], dict[int, str]]:
@@ -59,11 +62,14 @@ def extract_body_and_defs(text: str) -> tuple[list[str], dict[int, str]]:
     return body_lines, defs
 
 
-def set_font(run, name: str, size=None, bold: bool = False, color: RGBColor | None = None) -> None:
+def set_font(run, name: str, size=None, bold: bool = False, color: RGBColor | None = None,
+             italic: bool = False) -> None:
     run.font.name = name
     if size is not None:
         run.font.size = size
     run.font.bold = bold
+    if italic:
+        run.font.italic = True
     if color is not None:
         run.font.color.rgb = color
     rPr = run._element.get_or_add_rPr()
@@ -113,8 +119,10 @@ def add_text_with_marks(paragraph, text: str, font_name: str = BODY_FONT, font_s
     for tok in TOKEN.split(text):
         if not tok:
             continue
-        if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+        if BOLD_TOKEN.match(tok) and len(tok) > 4:
             set_font(paragraph.add_run(tok[2:-2]), font_name, font_size, bold=True)
+        elif ITALIC_TOKEN.match(tok) and len(tok) > 2:
+            set_font(paragraph.add_run(tok[1:-1]), font_name, font_size, italic=True)
         elif MARK.fullmatch(tok):
             add_footnote_ref(paragraph, int(MARK.fullmatch(tok).group(1)))
         else:
@@ -181,20 +189,25 @@ def render_markdown_table(doc: Document, table_lines: list[str]) -> None:
 
 
 def footnote_paragraph_xml(fid: int, text: str) -> str:
-    runs: list[tuple[str, bool]] = []
-    pos = 0
-    for m in re.finditer(r"\*\*(.+?)\*\*", text):
-        if m.start() > pos:
-            runs.append((text[pos:m.start()], False))
-        runs.append((m.group(1), True))
-        pos = m.end()
-    if pos < len(text):
-        runs.append((text[pos:], False))
+    runs: list[tuple[str, bool, bool]] = []  # (文本, 粗体, 斜体)
+    for tok in TOKEN.split(text):
+        if not tok:
+            continue
+        if BOLD_TOKEN.match(tok) and len(tok) > 4:
+            runs.append((tok[2:-2], True, False))
+        elif ITALIC_TOKEN.match(tok) and len(tok) > 2:
+            runs.append((tok[1:-1], False, True))
+        else:
+            runs.append((tok, False, False))
+    # 兜底：清除未成对的孤立星号，避免 Word 中残留 Markdown 字面符号
+    runs = [(seg.replace("*", ""), b, i) if "*" in seg else (seg, b, i) for seg, b, i in runs]
     if not runs:
-        runs = [(text, False)]
+        runs = [(text.replace("*", ""), False, False)]
 
     body = []
-    for seg, bold in runs:
+    for seg, bold, italic in runs:
+        if not seg:
+            continue
         seg = seg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         rpr = (
             f'<w:rPr><w:rFonts w:ascii="{BODY_FONT}" w:hAnsi="{BODY_FONT}" '
@@ -203,6 +216,8 @@ def footnote_paragraph_xml(fid: int, text: str) -> str:
         )
         if bold:
             rpr += "<w:b/>"
+        if italic:
+            rpr += "<w:i/><w:iCs/>"
         rpr += "</w:rPr>"
         body.append(f'<w:r>{rpr}<w:t xml:space="preserve">{seg}</w:t></w:r>')
 

@@ -20,7 +20,12 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _md_utils import PDF_HEADING_RE as HEADING, PDF_TERMINAL as TERMINAL, join_pdf_line as _join
+from _md_utils import (  # noqa: E402
+    PDF_HEADING_RE as HEADING,
+    PDF_TERMINAL as TERMINAL,
+    garble_warning,
+    join_pdf_line as _join,
+)
 
 EXTS = {
     ".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".html", ".htm",
@@ -110,6 +115,9 @@ def main() -> int:
                 note = f"  [段落 {before} -> {after}]"
             out.write_text(text, encoding="utf-8", newline="\n")
             print(f"OK   {f.name} -> {out}{note}")
+            gw = garble_warning(text)
+            if gw:
+                print(f"WARN {f.name}{gw}", file=sys.stderr)
             ok += 1
         except Exception as exc:  # noqa: BLE001
             print(f"失败 {f.name}: {exc}", file=sys.stderr)

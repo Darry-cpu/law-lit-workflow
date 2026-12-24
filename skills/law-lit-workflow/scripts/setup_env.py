@@ -114,6 +114,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="law-lit-workflow 小白一键环境体检与全套安装器")
     ap.add_argument("--install", action="store_true", help="一键安装缺失核心依赖 + 开通知网 MCP（cnki-mcp/cnki-dl）并运行自检")
     ap.add_argument("--no-cnki", action="store_true", help="配合 --install，仅安装核心写作依赖、跳过知网 MCP 自动安装")
+    ap.add_argument("--no-taiwan", action="store_true", help="配合 --install，跳过台湾法源 MCP（taiwan-law）注册；默认会注册并启用")
+    ap.add_argument("--force-overwrite-mcp", action="store_true", help="配合 --install，覆盖客户端已有的同名 MCP 条目")
     ap.add_argument("--install-chromium", action="store_true", help="强制下载 Playwright 内置 Chromium 内核（有 Edge/Chrome 时一般无需此项）")
     ap.add_argument("--index-url", default=None, help="自定义 pip 镜像源（失败时默认自动回退清华源）")
     ap.add_argument("--no-self-test", action="store_true", help="安装后不自动运行 skilltest.py")
@@ -154,7 +156,7 @@ def main() -> int:
     desktop_browsers = detect_desktop_browsers_safe()
     scm = load_cnki_setup_module()
     cnki_pkgs = scm.find_cnki_mcp_package_dirs() if scm else []
-    cnki_regs = scm.find_existing_cnki_registrations() if scm else {"cnki-mcp": [], "cnki-dl": []}
+    cnki_regs = scm.find_existing_cnki_registrations() if scm else {"cnki-mcp": [], "cnki-dl": [], "taiwan-law": []}
 
     print("\n-- 知网自动检索 + 自动下载 MCP（cnki-mcp + cnki-dl，免 uv 一键开通）--")
     if desktop_browsers:
@@ -173,6 +175,12 @@ def main() -> int:
     else:
         missing_mcp = [k for k in ("cnki-mcp", "cnki-dl") if not cnki_regs[k]]
         print(f"  [INFO] 客户端 MCP 注册：待登记 {', '.join(missing_mcp)}（运行 --install 自动合并写入客户端配置）")
+
+    tw_regs = cnki_regs.get("taiwan-law", [])
+    if tw_regs:
+        print(f"  [PASS] 台湾法源 MCP（taiwan-law，第三方公共远程服务）：已登记于 {len(tw_regs)} 处配置")
+    else:
+        print("  [INFO] 台湾法源 MCP（taiwan-law，第三方公共远程服务 legaltech.org.tw，默认组件）：待登记（--install 默认注册，--no-taiwan 可跳过）")
 
     # 5) Office / PDF 转换器
     office = detect_office_renderer()
@@ -197,7 +205,10 @@ def main() -> int:
                 # 本机已有完整配置：仅确保防自锁与桌面浏览器补丁已打齐，绝不覆盖用户现成配置
                 cmd = [sys.executable, str(SETUP_CNKI_MCP), "--patch"]
             else:
-                cmd = [sys.executable, str(SETUP_CNKI_MCP), "--install", "--register-mcp"]
+                # 统一传 --no-taiwan，将 taiwan-law 注册收口至下方唯一入口（避免重复注册与 --no-taiwan 失效）
+                cmd = [sys.executable, str(SETUP_CNKI_MCP), "--install", "--register-mcp", "--no-taiwan"]
+                if args.force_overwrite_mcp:
+                    cmd += ["--force-overwrite-mcp"]
                 if args.index_url:
                     cmd += ["--index-url", args.index_url]
                 if args.install_chromium:
@@ -209,6 +220,22 @@ def main() -> int:
                     "但不影响核心写作功能。你可随时单独重跑：\n"
                     f'  "{sys.executable}" "{SETUP_CNKI_MCP}" --install --register-mcp\n'
                     "  或先走免 MCP 降级通路（浏览器导出知网 TXT/CSV + scripts/journal_filter.py）。"
+                )
+
+        # 台湾法源 MCP：**默认组件**，随安装注册并启用（远程服务、免密钥，无需登录）
+        if not args.no_taiwan and SETUP_CNKI_MCP.is_file():
+            print("\n" + "-" * 72)
+            print("正在注册台湾法源 MCP（taiwan-law：释字/宪判字、法规条文、裁判检索）...")
+            print("-" * 72)
+            rc_tw = subprocess.run(
+                [sys.executable, str(SETUP_CNKI_MCP), "--register-taiwan"]
+                + (["--force-overwrite-mcp"] if args.force_overwrite_mcp else [])
+            ).returncode
+            if rc_tw != 0:
+                print(
+                    "\n⚠ 台湾法源 MCP 未能全部自动写入（可能配置格式特殊或含注释）。"
+                    "它不影响大陆知网主线；可按上面打印的 JSON/TOML 片段手工加入，"
+                    "或在客户端的 MCP 设置里手动添加一个远程服务（URL：https://legaltech.org.tw/mcp）。"
                 )
 
     # 7) 复查核心依赖

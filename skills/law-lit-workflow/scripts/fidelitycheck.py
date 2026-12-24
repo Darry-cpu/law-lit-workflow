@@ -69,6 +69,22 @@ CASE_NO_RE = re.compile(
     r"|入库编号\s*[\dA-Za-z-]+"
 )
 
+# 2b. 域外法条与页码锚点（P9.4 润色不得丢失域外法源定位）
+#     § 823 / § 32 II / Rn. 19 / Art. 78 / Vol.56:1 / p.1-73 / pp.193 / S. 630 / BVerfGE 75 / U.S. 837 / 1頁以下
+FOREIGN_ANCHOR_RE = re.compile(
+    r"§{1,2}\s*\d+[a-zA-Z]?(?:\s*(?:IV|VI|VII|VIII|I{1,3}|V|\d+))?"
+    r"|\bRn\.\s*\d+"
+    r"|\bArt\.\s*\d+"
+    r"|\bVol\.\s*\d+(?::\s*\d+)?"
+    r"|\bpp?\.\s*\d+(?:\s*[-–]\s*\d+)?"
+    r"|\bS\.\s*\d+"
+    r"|\bBVerfGE\s*\d+"
+    r"|\bBGH\s+[A-Z]+\s+\d{4}"
+    r"|\bU\.S\.\s*\d+"
+    r"|\bF\.(?:2d|3d|4th)\s+\d+"
+    r"|\d+\s*頁"
+)
+
 # 3. 金额（阿拉伯数字或中文金额；排除“二元结构/一元化/十分”等普通词误报）
 AMOUNT_RE = re.compile(
     r"(?:人民币|美元|欧元|港币|日元|英镑|RMB|USD|¥|￥|\$)\s*"
@@ -432,6 +448,12 @@ def compare_block_pair(
     r_case = CASE_NO_RE.findall(r_nocomment)
     if o_case != r_case:
         issues.append(("CASE_NO_MISMATCH", f"案号/入库编号不一致：原 {o_case} vs 改 {r_case}"))
+
+    # 3b. 域外法条与页码锚点（§ / Rn. / Art. / Vol. / p. / S. / BVerfGE / U.S. / 頁）
+    o_foreign = FOREIGN_ANCHOR_RE.findall(o_nocomment)
+    r_foreign = FOREIGN_ANCHOR_RE.findall(r_nocomment)
+    if o_foreign != r_foreign:
+        issues.append(("FOREIGN_ANCHOR_MISMATCH", f"域外法条/页码锚点不一致：原 {o_foreign} vs 改 {r_foreign}"))
 
     # 4. 直接引文（双引号内容逐字有序一致）
     o_quotes = QUOTE_RE.findall(o_nocomment)

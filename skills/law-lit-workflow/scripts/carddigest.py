@@ -12,7 +12,8 @@ import pathlib
 import re
 import sys
 
-SECTION = re.compile(r"^#{2,3}\s+(\d+)[.、．\s]")
+# 仅匹配二级大节（## 0. / ## 9.），避免 ### 9.1 / ### 9.2 覆盖大节内容
+SECTION = re.compile(r"^##\s+(\d+)[.、．\s]")
 
 
 def split_sections(text: str) -> dict[str, str]:
