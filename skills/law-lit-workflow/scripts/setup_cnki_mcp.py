@@ -449,6 +449,10 @@ def detect_client_mcp_configs(home: Path | None = None) -> list[tuple[str, Path]
         "Cline (VS Code)",
         appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
     )
+    add(
+        "Cline (VS Code)",
+        h / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
+    )
     # 11. 项目级 .mcp.json（仅默认探测本机时纳入，显式传 home 时不泄漏当前工作目录）
     if home is None:
         add("项目级 .mcp.json", Path.cwd() / ".mcp.json")
@@ -457,12 +461,12 @@ def detect_client_mcp_configs(home: Path | None = None) -> list[tuple[str, Path]
 
 
 def find_existing_cnki_registrations(home: Path | None = None) -> dict[str, list[Path]]:
-    """查找本机客户端配置及 Antigravity 插件中已登记的 cnki-mcp / cnki-dl / taiwan-law 配置。
+    """查找本机客户端配置及 Antigravity 插件中已登记的 cnki-mcp / cnki-dl / cnki-search-dl / taiwan-law 配置。
 
     兼容 JSON、带注释 JSONC（含 MiMo 的 `mcp` 键）以及 Codex 的 TOML（`[mcp_servers.<name>]`）。
     """
     h = home or Path.home()
-    hits: dict[str, list[Path]] = {"cnki-mcp": [], "cnki-dl": [], TAIWAN_MCP_NAME: []}
+    hits: dict[str, list[Path]] = {"cnki-mcp": [], "cnki-dl": [], "cnki-search-dl": [], TAIWAN_MCP_NAME: []}
 
     scan_files: list[Path] = [p for _, p in detect_client_mcp_configs(h) if p.is_file()]
     plugins_root = h / ".gemini" / "config" / "plugins"
@@ -472,7 +476,7 @@ def find_existing_cnki_registrations(home: Path | None = None) -> dict[str, list
     for cfg in scan_files:
         raw = cfg.read_text(encoding="utf-8", errors="replace")
         if cfg.suffix.lower() == ".toml":
-            for key in ("cnki-mcp", "cnki-dl", TAIWAN_MCP_NAME):
+            for key in ("cnki-mcp", "cnki-dl", "cnki-search-dl", TAIWAN_MCP_NAME):
                 if re.search(rf"(?m)^\s*\[mcp_servers\.{re.escape(key)}\]\s*$", raw):
                     hits[key].append(cfg)
             continue
@@ -489,7 +493,7 @@ def find_existing_cnki_registrations(home: Path | None = None) -> dict[str, list
             servers = data.get(top_key)
             if not isinstance(servers, dict):
                 continue
-            for key in ("cnki-mcp", "cnki-dl", TAIWAN_MCP_NAME):
+            for key in ("cnki-mcp", "cnki-dl", "cnki-search-dl", TAIWAN_MCP_NAME):
                 if key in servers and cfg not in hits[key]:
                     hits[key].append(cfg)
     return hits

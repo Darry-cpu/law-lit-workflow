@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
-"""知网工具链体检与复位（cnki-mcp 检索 + cnki-dl 下载）。
+"""知网工具链体检与复位（兼容 cnki-mcp + cnki-dl 与独立一体化 cnki-search-dl-mcp）。
 
 核心体检项：
-1. 浏览器档案与 Cookies 登录态是否存在；档案根目录 `lockfile` 是否正被占用；
-2. 检索服务（cnki-mcp）是否存在多个并存实例互抢同一 Chromium 档案单例锁（复发超时的主因）；
+1. 浏览器档案与 Cookies 登录态是否存在（动态读取 profiles/config.json 并兼容 CNKI_CDP_URL）；
+   档案单例锁（lockfile / SingletonLock / Cookies）是否正被占用；
+2. 检索服务（cnki-mcp / cnki-search-dl-mcp）是否存在多个并存实例互抢同一档案单例锁；
    同时检查本机安装的 `cnki_mcp` 是否仍包含 `auth.ensure_login()` 无头预检；
-3. 是否存在不属于任何活服务链的孤儿浏览器；
-4. 是否存在重复的 `cnki-dl`（兼容 `cnki-downloader` 与 `cnki_downloader`）服务实例；
-5. Playwright Chromium 浏览器目录与下载临时目录残留。
-
-注意：单实例待命且当前无浏览器进程（例如刚启动尚未 login，或刚按 P1→P2 协议执行 logout
-释放档案准备下载）属于**正常待命状态**，不计为故障。
+3. 是否存在不属于任何活服务链的孤儿浏览器（支持 Windows 与 macOS/Linux）；
+4. 是否存在重复的 `cnki-dl` 服务实例；
+5. Playwright Chromium 浏览器目录（精确修订号匹配）、桌面现有浏览器、下载临时目录与今日下载尝试计数。
 
 用法：
     python cnki_preflight.py                # 只读体检
@@ -25,15 +23,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-CNKI_PROFILE_ROOT = Path(os.environ.get("CNKI_MCP_HOME") or (Path.home() / ".cnki-mcp"))
-CNKI_PROFILE = CNKI_PROFILE_ROOT / "profiles" / "default"
-COOKIES = CNKI_PROFILE / "Default" / "Network" / "Cookies"
-LOCKFILE = CNKI_PROFILE / "lockfile"
 TEMP_PREFIX = "cnki_dl_"
 
 
@@ -49,9 +44,23 @@ def _load_dl_module():
         return None
 
 
+def _get_cnki_home() -> Path:
+    return Path(os.environ.get("CNKI_MCP_HOME") or (Path.home() / ".cnki-mcp"))
+
+
+def _get_profile_dir() -> Path:
+    dl = _load_dl_module()
+    if dl is not None and hasattr(dl, "resolve_profile_dir"):
+        try:
+            return dl.resolve_profile_dir()
+        except Exception:  # noqa: BLE001
+            pass
+    return _get_cnki_home() / "profiles" / "default"
+
+
 PS_LIST = (
     "Get-CimInstance Win32_Process | "
-    "Where-Object { $_.Name -match 'chrome|msedge|python|node|cnki-mcp' } | "
+    "Where-Object { $_.Name -match 'chrome|msedge|python|node|cnki-mcp|cnki-search-dl-mcp' } | "
     "Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | ConvertTo-Json -Compress"
 )
 
@@ -69,18 +78,58 @@ def format_wmi_date(val: str) -> str:
 
 def wmi_sort_key(val: str) -> int:
     m = re.search(r"/Date\((\d+)\)/", str(val or ""))
-    if m:
-        return int(m.group(1))
-    return 0
+    return int(m.group(1)) if m else 0
+
+
+def _load_posix_processes() -> list[dict]:
+    try:
+        out = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,args="],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        if out.returncode != 0:
+            return []
+        procs: list[dict] = []
+        for line in (out.stdout or "").splitlines():
+            parts = line.strip().split(None, 2)
+            if len(parts) < 3:
+                continue
+            try:
+                pid, ppid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            cmdline = parts[2]
+            lower = cmdline.lower()
+            if any(tok in lower for tok in ("chrome", "chromium", "msedge", "microsoft edge", "microsoft-edge", "python", "node", "cnki")):
+                procs.append(
+                    {
+                        "ProcessId": pid,
+                        "ParentProcessId": ppid,
+                        "Name": Path(cmdline.split()[0]).name,
+                        "CreationDate": "",
+                        "CommandLine": cmdline,
+                    }
+                )
+        return procs
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def load_processes() -> list[dict]:
     if sys.platform != "win32":
-        return []
+        return _load_posix_processes()
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_LIST],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
         )
         raw = (out.stdout or "").strip()
         if not raw:
@@ -93,17 +142,23 @@ def load_processes() -> list[dict]:
 
 def classify(procs: list[dict]) -> dict:
     by_pid = {int(p["ProcessId"]): p for p in procs if p.get("ProcessId")}
+    home_marker = str(_get_cnki_home()).lower()
 
     def cmd(p: dict) -> str:
         return (p.get("CommandLine") or "").lower()
 
-    servers = {pid for pid, p in by_pid.items() if "cnki-mcp" in cmd(p) and "serve" in cmd(p)}
-    drivers = {pid for pid, p in by_pid.items() if "node.exe" in cmd(p) and "run-driver" in cmd(p)}
+    servers = {
+        pid
+        for pid, p in by_pid.items()
+        if ("cnki-mcp" in cmd(p) or "cnki-search-dl-mcp" in cmd(p) or "cnki_search_dl_mcp" in cmd(p))
+        and re.search(r"\bserve\b", cmd(p))
+    }
+    drivers = {pid for pid, p in by_pid.items() if "node" in cmd(p) and "run-driver" in cmd(p)}
     chrome_main = {
         pid
         for pid, p in by_pid.items()
-        if ("chrome.exe" in cmd(p) or "msedge.exe" in cmd(p))
-        and ".cnki-mcp" in cmd(p)
+        if any(b in cmd(p) for b in ("chrome", "chromium", "msedge", "microsoft edge", "microsoft-edge"))
+        and (".cnki-mcp" in cmd(p) or (home_marker and home_marker in cmd(p)))
         and "--type=" not in cmd(p)
     }
 
@@ -121,13 +176,12 @@ def classify(procs: list[dict]) -> dict:
     orphans = [pid for pid in chrome_main if not belongs_to_live_chain(pid)]
     live_chrome = [pid for pid in chrome_main if belongs_to_live_chain(pid)]
 
-    # 同时兼容 cnki-downloader（连字符）与 cnki_downloader（随包目录名下划线）
     dl_servers = [
         pid
         for pid, p in by_pid.items()
         if "server.py" in cmd(p) and ("cnki-downloader" in cmd(p) or "cnki_downloader" in cmd(p))
     ]
-    dl_sorted = sorted(dl_servers, key=lambda pid: wmi_sort_key(str(by_pid[pid].get("CreationDate") or "")))
+    dl_sorted = sorted(dl_servers, key=lambda pid: (wmi_sort_key(str(by_pid[pid].get("CreationDate") or "")), pid))
     dl_dup = dl_sorted[:-1] if len(dl_sorted) > 1 else []
 
     def root_of(pid: int) -> int:
@@ -155,7 +209,7 @@ def classify(procs: list[dict]) -> dict:
         }
         for r, m in roots.items()
     ]
-    inst.sort(key=lambda d: wmi_sort_key(d["created_raw"]))
+    inst.sort(key=lambda d: (wmi_sort_key(d["created_raw"]), d["root"]))
     mcp_dup = [d["root"] for d in inst[:-1]] if len(inst) > 1 else []
 
     return {
@@ -195,9 +249,7 @@ def check_cnki_mcp_patch() -> str:
             txt = tr.read_text(encoding="utf-8", errors="replace")
             m_login = re.search(r"def\s+login\b.*?(?=\n\s*(?:@|def\s)|\Z)", txt, re.S)
             login_body = m_login.group(0) if m_login else txt
-            uncommented = "\n".join(
-                ln for ln in login_body.splitlines() if not ln.lstrip().startswith("#")
-            )
+            uncommented = "\n".join(ln for ln in login_body.splitlines() if not ln.lstrip().startswith("#"))
             if "ensure_login" in uncommented:
                 return f"未打补丁（{tr} 仍含 ensure_login 无头预检；请运行 python scripts/setup_cnki_mcp.py --patch 一键修复）"
             if "state.profile" in uncommented:
@@ -206,7 +258,7 @@ def check_cnki_mcp_patch() -> str:
             has_desk_patch = rt.is_file() and "[law-lit-workflow]" in rt.read_text(encoding="utf-8", errors="replace")
             desk_note = "；已支持桌面 Edge/Chrome 回退" if has_desk_patch else "（可运行 setup_cnki_mcp.py --patch 附加桌面 Edge/Chrome 回退）"
             return f"已打补丁（{tr.parent.name}/tool_registry.py 已移除 login 无头预检{desk_note}）"
-    return "未定位到 cnki_mcp 源码路径（可运行 python scripts/setup_cnki_mcp.py --install --register-mcp 一键开通）"
+    return "未定位到 cnki_mcp 源码路径（可运行 setup_cnki_mcp.py --install --register-mcp 或使用独立 cnki-search-dl-mcp）"
 
 
 def detect_desktop_browsers_safe() -> dict[str, Path]:
@@ -219,12 +271,16 @@ def detect_desktop_browsers_safe() -> dict[str, Path]:
         return {}
 
 
-def is_lockfile_held() -> bool:
-    if not LOCKFILE.exists():
+def is_lockfile_held(profile_dir: Path | None = None) -> bool:
+    dl = _load_dl_module()
+    target = profile_dir or _get_profile_dir()
+    if dl is not None and hasattr(dl, "is_profile_in_use"):
+        return bool(dl.is_profile_in_use(target))
+    lockfile = target / "lockfile"
+    if not lockfile.exists():
         return False
     try:
-        # Windows 下若 Chromium 正持有 lockfile，独占重命名/打开将抛 PermissionError
-        with open(LOCKFILE, "r+b"):
+        with open(lockfile, "r+b"):
             return False
     except OSError:
         return True
@@ -232,10 +288,10 @@ def is_lockfile_held() -> bool:
 
 def kill(pid: int) -> bool:
     try:
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
-            capture_output=True, text=True, timeout=30,
-        )
+        if sys.platform == "win32":
+            res = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, text=True, timeout=30)
+            return res.returncode == 0
+        os.kill(pid, 15)
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -264,25 +320,32 @@ def main() -> int:
     ap.add_argument("--restart-mcp", action="store_true", help="额外结束活着的 cnki-mcp 服务链（随后须在客户端重载）")
     args = ap.parse_args()
 
+    cdp_url = (os.environ.get("CNKI_CDP_URL") or "").strip()
+    profile_dir = _get_profile_dir()
+    cookies = profile_dir / "Default" / "Network" / "Cookies"
     info = classify(load_processes())
-    issues = 0
+    unfixable_issues = 0
+    fixable_issues = 0
 
     print("== 1. 档案与单例锁 ==")
-    if CNKI_PROFILE.exists():
-        print(f"  档案目录：{CNKI_PROFILE}")
+    if cdp_url:
+        print(f"  ✓ 已配置 CDP 直连模式：CNKI_CDP_URL={cdp_url}（复用现有浏览器会话，不依赖本地档案 Cookies）")
+    if profile_dir.exists():
+        print(f"  档案目录：{profile_dir}")
     else:
-        print(f"  ✗ 缺失：{CNKI_PROFILE}（尚未执行过首次 login）")
-        issues += 1
-    if COOKIES.exists():
-        mt = datetime.datetime.fromtimestamp(COOKIES.stat().st_mtime)
+        print(f"  {'ℹ' if cdp_url else '✗'} 缺失：{profile_dir}（尚未执行过首次 login）")
+        if not cdp_url:
+            unfixable_issues += 1
+    if cookies.exists():
+        mt = datetime.datetime.fromtimestamp(cookies.stat().st_mtime)
         print(f"  Cookies 最后写入：{mt:%Y-%m-%d %H:%M:%S}")
-    else:
+    elif not cdp_url:
         print("  ✗ Cookies 未找到，登录态可能缺失")
-        issues += 1
-    locked = is_lockfile_held()
+        unfixable_issues += 1
+    locked = is_lockfile_held(profile_dir)
     print(f"  Chromium 档案锁（lockfile）：{'占用中（检索浏览器运行中，下载前须先 logout）' if locked else '空闲（可直接原档案下载）'}")
 
-    print("== 2. 检索服务（cnki-mcp）==")
+    print("== 2. 检索服务（cnki-mcp / cnki-search-dl-mcp）==")
     print(f"  补丁状态：{check_cnki_mcp_patch()}")
     if info["servers"]:
         insts = info["instances"]
@@ -290,20 +353,20 @@ def main() -> int:
         for d in insts:
             print(f"    root={d['root']} 进程={d['members']} 启动时间={d['created']}")
         if len(insts) > 1:
-            issues += 1
+            fixable_issues += 1
             print(f"  ⚠ 存在 {len(insts)} 个并存实例（多余 {len(info['mcp_dup'])} 个）：多实例互抢档案单例锁会导致连续超时")
         if info["live_chrome"]:
             print(f"  活链浏览器主进程：{info['live_chrome']}（--fix 不会误杀）")
         else:
             print("  ℹ 当前无活跃检索浏览器（刚启动待命或已 logout 释放档案；若刚调 login 却超时，请检查上方补丁与多实例）")
     else:
-        print("  ℹ 当前未检测到运行中的 cnki-mcp 服务进程（按需懒加载或尚未调用）")
+        print("  ℹ 当前未检测到运行中的检索服务进程（按需懒加载或尚未调用）")
 
     print("== 3. 孤儿浏览器 ==")
     if not info["orphans"]:
         print("  无")
     else:
-        issues += 1
+        fixable_issues += 1
         print(f"  ⚠ {len(info['orphans'])} 个：{info['orphans']}（不属于任何活服务链，可由 --fix 清理）")
 
     print("== 4. 重复的 cnki-dl 服务 ==")
@@ -312,7 +375,7 @@ def main() -> int:
     else:
         print(f"  共 {len(info['dl_servers'])} 个 server.py；保留最新 1 个，多余 {len(info['dl_dup'])} 个")
     if info["dl_dup"]:
-        issues += 1
+        fixable_issues += 1
         print(f"  多余 PID：{info['dl_dup']}")
 
     print("== 5. 下载与检索用浏览器 ==")
@@ -323,20 +386,26 @@ def main() -> int:
         print(f"  ✓ Playwright 内置：{browser}")
     if desktop_b:
         print(f"  ✓ 桌面现有浏览器：{', '.join(desktop_b)}")
-    if not browser and not has_desk_chromium:
+    if not browser and not has_desk_chromium and not cdp_url:
         print("  ✗ 未找到 Playwright Chromium 或桌面 Edge/Chrome，请安装浏览器或运行 playwright install chromium")
-        issues += 1
+        unfixable_issues += 1
 
-    print("== 6. 下载临时目录 ==")
+    print("== 6. 下载临时目录与日频计数 ==")
     res = temp_residue()
     print(f"  {'无残留' if not res else f'ℹ 检测到 {len(res)} 个历史临时目录（不影响主档案运行，可由 --fix 尝试清理）'}")
+    dl = _load_dl_module()
+    if dl is not None and hasattr(dl, "get_today_quota_usage"):
+        today_date, today_used, warn_th, hard_lim = dl.get_today_quota_usage()
+        lim_desc = f"硬上限 {hard_lim} 次" if hard_lim is not None else "未设硬上限（默认仅软提醒）"
+        warn_desc = f"软提醒阈值 {warn_th} 次" if warn_th is not None else "已关闭软提醒"
+        print(f"  今日（{today_date}）本地下载尝试：{today_used} 次（{warn_desc}；{lim_desc}）")
 
     if args.fix or args.restart_mcp:
         print("\n== 执行清理 ==")
         if args.fix:
-            n = sum(1 for pid in info["orphans"] + info["dl_dup"] + info["mcp_dup"] if kill(pid))
-            print(f"  已清僵尸进程 {n} 个（孤儿浏览器／重复下载服务／多余检索实例）")
-            import stat
+            targets = info["orphans"] + info["dl_dup"] + info["mcp_dup"]
+            n = sum(1 for pid in targets if kill(pid))
+            print(f"  已清僵尸进程 {n}/{len(targets)} 个（孤儿浏览器／重复下载服务／多余检索实例）")
 
             def _force_rm(func, fpath, _exc):
                 try:
@@ -352,20 +421,24 @@ def main() -> int:
                     removed_dirs += 1
             if res:
                 print(f"  已清临时目录 {removed_dirs}/{len(res)} 个")
-            issues = 0
+            if n == len(targets):
+                fixable_issues = 0
         if args.restart_mcp:
             targets = info["servers"] + info["drivers"] + info["live_chrome"]
             n = sum(1 for pid in targets if kill(pid))
             print(f"  已结束检索服务链 {n} 个进程")
-            print("  下一步：在客户端重载 cnki-mcp 服务器，再按需探路或 login。")
-            issues = 0
+            print("  下一步：在客户端重载知网 MCP 服务器，再按需探路或 login。")
+            fixable_issues = 0
 
+    total_issues = unfixable_issues + fixable_issues
     print()
-    if issues == 0:
+    if total_issues == 0:
         print("结论：链路正常。")
-    else:
+    elif fixable_issues > 0:
         print("结论：发现上述可清理项或缺失项。可运行 `--fix` 清理僵尸进程与临时目录。")
-    return 0 if issues == 0 else 1
+    else:
+        print("结论：存在上述配置/环境缺失项（--fix 无法自动修复），请按提示完成浏览器安装或首次登录。")
+    return 0 if total_issues == 0 else 1
 
 
 if __name__ == "__main__":

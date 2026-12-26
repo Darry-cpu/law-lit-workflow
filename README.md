@@ -1,10 +1,10 @@
-# law-lit-workflow（v3.3）
+# law-lit-workflow（v3.4）
 
 法学文献与论文**端到端工作流 Skill**：一键安装 → P0 选题四问与法学红队批判 → 知网核心期刊精确白名单检索 → 域外法源（日本／德国／美国／台湾）按需获取 → 印刷页／边码定位精读 → 六类法源证据映射 → 三线写作 → 《中国法学》五语种引注核查 → 原生页下注 Word 静默交付。
 
 兼容 MiMo Desktop / MiMoCode、Claude Code、Cursor、Windsurf、Antigravity、WorkBuddy 等所有支持 `SKILL.md` 与 MCP 的 AI 助手。
 
-> **本文件说明的是 v3.3（2026-12-24）**。相较 v3.0.1 的增量见文末「变更记录」。
+> **本文件说明的是 v3.4（2026-12-27）**。相较 v3.0.1 的增量见文末「变更记录」。
 
 ---
 
@@ -233,6 +233,13 @@ skills/law-lit-workflow/
 ---
 
 ## 十、变更记录
+
+### v3.4（2026-12-27）——知网检索与下载链路全面加固（同步 `cnki-search-dl-mcp` v0.3.1）
+- **下载器精准状态分类与防假 PDF**：`scripts/cnki_downloader/download.py` 区分 `success`、`auth_required`（`.icon-notlogged` 与 `fsso.cnki.net`/`login.cnki.net`/CARSI/SSO 重定向）、`captcha_blocked`（`#tcaptcha_transform_dy` 视口可见判定 + 页面可见验证文案）、`caj_only`、`invalid_page`、`daily_limit_reached`；所有落地 PDF 强制校验非空与 `%PDF-` 魔数头；修复多引擎回退时覆盖不可重试失败的缺陷
+- **下载清单与一键断点续下**：每次自动写出 `download_manifest.json`，存在未完成项时生成 `failed_urls.txt`（可直接 `--file failed_urls.txt` 续下，全成功时自动清理旧文件）；URL 校验改为不依赖 `v=` 参数顺序且自动保序去重；Playwright 修订号精确匹配，缺失时直切桌面 Edge/Chrome
+- **轻量本地日频计数与可选 CDP 直连**：新增 `~/.cnki-mcp/download_quota.json` 原子锁日计数（默认 100 次温和提醒、不强制拦截；支持 `--daily-limit` / `CNKI_DAILY_LIMIT` 可选硬上限）；支持 `--format pdf|caj|auto`、`--profile` 与 `--cdp-url` / `CNKI_CDP_URL` 直连现有 Chrome
+- **`cnki-dl` MCP 服务安全与防卡死修复**：`scripts/cnki_downloader/server.py` 改为前置域名白名单校验＋临时 UTF-8 文件 `--file` 传参（防命令行参数注入与长命令行溢出），子进程输出重定向至临时日志文件并设 `stdin=DEVNULL`（根治 Windows 匿名管道继承挂起）
+- **体检与检索指南更新**：`scripts/cnki_preflight.py` 适配 `CNKI_CDP_URL`、今日下载尝试计数、跨平台 POSIX `ps` 与独立 `cnki-search-dl-mcp` 识别，且 `--fix` 不再掩盖缺失浏览器/Cookies；`SKILL.md` 与 `references/cnki-and-pdf-guide.md` 补充 `advanced-search` 多概念分字段纪律与可选独立一体化 [`cnki-search-dl-mcp`](https://github.com/Darry-cpu/cnki-search-dl-mcp) 安装路径
 
 ### v3.3（2026-12-24）——台湾法源 MCP 转为默认组件、客户端无关注册
 - **`taiwan-law` 从「可选 MCP」改为「默认组件」**：`setup_env.py --install` 默认注册并启用（远程、免密钥、免登录）。使用者只决定「是否保留启用」，不再是「有没有装」。跳过用 `--no-taiwan`，补注册用 `setup_cnki_mcp.py --register-taiwan`
