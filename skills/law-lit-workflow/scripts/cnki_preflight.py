@@ -396,8 +396,18 @@ def main() -> int:
     browser = pick_browser_dir()
     desktop_b = detect_desktop_browsers_safe()
     has_desk_chromium = ("msedge" in desktop_b) or ("chrome" in desktop_b)
+    dl_mod = _load_dl_module()
     if browser:
         print(f"  ✓ Playwright 内置：{browser}")
+    elif dl_mod is not None and hasattr(dl_mod, "diagnose_playwright_browsers"):
+        pw_diag = dl_mod.diagnose_playwright_browsers()
+        if pw_diag.get("mismatched_caches"):
+            exp = pw_diag.get("expected_revision") or "未知"
+            mis_desc = "; ".join(f"{p} 仅有 {', '.join(revs)}" for p, revs in pw_diag["mismatched_caches"])
+            print(
+                f"  ⚠ Playwright 缓存版本错位：当前包期望 chromium-{exp}，但 {mis_desc}；"
+                "无需按 Playwright 提示重装内核，可直接设 PLAYWRIGHT_BROWSERS_PATH 指向匹配缓存或复用桌面 Edge/Chrome"
+            )
     if desktop_b:
         print(f"  ✓ 桌面现有浏览器：{', '.join(desktop_b)}")
     if not browser and not has_desk_chromium and not cdp_url:

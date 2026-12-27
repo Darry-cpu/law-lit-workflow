@@ -46,7 +46,10 @@ cnki-search-dl-mcp login
      ```powershell
      python "<技能目录>/scripts/cnki_preflight.py"
      ```
-2. **多概念检索式纪律（避坑）**：`advanced-search` 会把单个字段的值拼成字面检索式（如 `SU='词1 词2'`），**严禁在同一个 `subject` 里用空格拼接多个独立概念**；组合检索请分字段传入（如 `subject="行政犯"` + `abstract="轻罪"`），或配合 `easy-search` 补捞。
+2. **字段语义差异与多词拼接警示（高危避坑）**：
+   - **`subject`（`SU=` 主题）≠ `keywords`（`KY=` 关键词）**：`subject` 同时覆盖篇名、关键词与摘要，是法学主题检索**唯一默认首选**；`keywords` 仅匹配作者标引的关键词字段，口径极窄，切勿用 `keywords` 替代 `subject`。
+   - **严禁在同一个中文检索字段（`subject` 或 `keywords`）里用空格拼接多个词**：底层专业检索会将其拼成字面短语（如 `KY='旅游合同解除 必要费用 退还 举证'`），知网**不会报错，但会静默召回与主题完全无关的高被引文献**（如知识产权、刑事诉讼等无关论文）！多概念组合必须拆分到不同字段（如 `subject="旅游合同解除"` + `abstract="必要费用"`），或改用 `easy-search`（独立 `cnki-search-dl-mcp` v0.4.1+ 服务端已直接拦截报错）。
+   - **检索链接时效（约 10 分钟）**：知网检索结果返回的 `v=` 摘要页 URL 具有短时效性（`get-info-from-url` 缓存默认 10 分钟，独立 `cnki-search-dl-mcp` 已延长本地缓存至 1 小时，但知网服务端 `v=` 令牌本身仍会在约 10–30 分钟失效）。拿到 URL 后应**尽快进入 P2 批量下载，先落盘 PDF 再补写详细台账**；若个别链接过期返回 `invalid_page`，用题名通过 `get-info-by-detail` 重新获取新鲜 `v=` URL 后再续下。
 3. **串行调用与严格期刊核验纪律**：**每次工具调用批次只发一个知网 MCP 请求**，不要与同服务器或其他 MCP 工具并发混发（单点超时会拖垮整批调用）。`search-issn`、`list-journal`、`check-journal-index` 同样依赖浏览器会话，不能用作离线探活；集刊（如《刑法论丛》）无标准期刊 ISSN，不要调 `list-journal`。调用 `cnki-search-dl-mcp` 的 `check-journal-index` 时，若返回 `exact_match=false`（标注「非精确匹配」）与 `candidates` 列表，**严禁猜测第一条**，必须交用户确认精确刊名或详情页 URL 后再查；汇报核心收录时必须保留**年份口径**（或标明「未标明年份」）。
 
 ### 2. 连续超时的两大真实根因与处置
@@ -76,24 +79,29 @@ cnki-search-dl-mcp login
 
 ## 三、`cnki-dl` 与命令行批量下载器用法（含清单、断点续下与日频保护）
 
-- **单篇或少量补漏（MCP 工具）**：调用 `cnki-dl` 的 `download_papers(urls=[...], out_dir="<本次任务PDF子文件夹绝对路径>")`（默认 `open_in_desktop_on_block=False` 不自动弹窗；内置域名白名单、临时文件传参防注入、临时日志防 Windows 管道挂起；支持 `file_format="pdf"|"caj"|"auto"`、`cdp_url`、`batch_limit`、`daily_limit`）。
+- **使用哪个 Python 解释器运行 `download.py`**：`download.py` 依赖 `playwright`，系统全局 Python 或客户端自带 `MIMO_PYTHON` 通常未安装 `playwright`。推荐直接运行 `~/.law-lit-workflow/cnki-venv/Scripts/python.exe`（macOS/Linux 为 `bin/python`）或已安装 `cnki-mcp` / `cnki-search-dl-mcp` 的 `uv` 虚拟环境 Python；新版 `download.py` 在检测到当前解释器缺 `playwright` 时也会**自动扫描并委托**给 `cnki-venv` / `uv tools` / `PATH` 中知网 CLI 同级环境（可通过 `CNKI_MCP_VENV` 指定）。
+- **单篇或少量补漏（MCP 工具）**：调用 `cnki-dl` 的 `download_papers(urls=[...], out_dir="<本次任务PDF子文件夹绝对路径>")`（默认 `open_in_desktop_on_block=False` 不自动弹窗；支持 `background=True` 秒级转后台避免 30 秒超时、`headless=True` 可选无头、`file_format="pdf"|"caj"|"auto"`、`cdp_url`、`batch_limit`、`daily_limit`）。
+- **客户端 `-32001` 超时 ≠ 下载失败（关键排障）**：多数 MCP 客户端单次工具调用约 **30 秒超时**，而启动浏览器并下载多篇文献必然超过 30 秒。**返回 `-32001 Request timed out` 后后台下载进程仍在继续执行**，绝不能当作失败立刻重发整批（重发会触发重复下载并累积多个僵尸 `server.py` 互抢锁）。正确做法：多篇批量下载优先传 `background=True` 或走命令行 `--file`；若同步调用遇到超时，**等待片刻后直接查看目标目录中的 `download_manifest.json`（`state="running"` 表示仍在跑并带 `processed/total` 进度，`"completed"` 表示已结束）与已落地 PDF**，再决定是否用 `failed_urls.txt` 补漏。
 - **大批量下载（推荐走随附命令行脚本）**：先把 URL 每行一条写入临时 `urls.txt`（避免超长 `v=` 参数在 PowerShell 中被截断），再运行：
   ```powershell
   # 默认单批硬上限 500 / 单日硬上限 3000 / 全局共享限速（1 次/秒）；撞码/频控/未登录整批即停且不自动弹窗
-  # 自动写出 download_manifest.json 与 failed_urls.txt 供一键断点续下
+  # 逐篇实时更新 download_manifest.json（state=running -> completed）并在有失败时写出 failed_urls.txt
   python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<本次任务PDF子文件夹绝对路径>" --delay 4
 
-  # 完成人工验证或机构登录后，直接用 failed_urls.txt 断点续下
+  # 完成人工验证或机构登录后，直接用 failed_urls.txt 断点续下（可选 --headless 无头模式）
   python "<技能目录>/scripts/cnki_downloader/download.py" --file "<本次任务PDF子文件夹绝对路径>/failed_urls.txt" --out "<本次任务PDF子文件夹绝对路径>"
 
   # 可选：CDP 直连日常已登录 Chrome（chrome.exe --remote-debugging-port=9222）
   python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --cdp-url http://127.0.0.1:9222 --out "<本次任务PDF子文件夹绝对路径>"
   ```
-- **撞码即停、精准状态分类与双重硬刹车**：
-  - 精准区分 `success`、`auth_required`（`.icon-notlogged` 未登录或跳转 `fsso.cnki.net` / `login.cnki.net` / 高校 CARSI/SSO 认证页）、`captcha_blocked`（腾讯滑块 `#tcaptcha_transform_dy` 视口可见或页面可见安全验证文案）、`rate_limited`（频控/访问过于频繁文案）、`permission_denied`（机构未订购/权限不足/付费页跳转）、`no_download_button`（无对应下载按钮）、`caj_only`（仅 CAJ 无 PDF）、`download_failed`、`invalid_page`、`batch_limit_reached`、`daily_limit_reached`、`skipped_after_block`；
+- **真滑块 vs 隐藏模板区分与精准状态分类**：
+  - 知网详情页会预加载腾讯滑块 DOM 模板并藏在离屏位置（`y ≈ -1000000px`、`opacity: 0`）。Playwright 原生 `locator.is_visible()` 不判视口也不看 `opacity` 会产生误报；新版已将 `#tcaptcha_transform_dy` 与验证文案**统一为浏览器端「视口相交 + 祖先 `opacity > 0.01`」判据**，彻底杜绝离屏隐藏模板误报（仅当滑块/提示真实出现在当前可见视口且不透明时才记 `captcha_blocked`）。
+  - 精准区分 `success`、`auth_required`（`.icon-notlogged` 未登录或跳转 `fsso.cnki.net` / `login.cnki.net` / 高校 CARSI/SSO 认证页）、`captcha_blocked`、`rate_limited`（频控/访问过于频繁文案）、`permission_denied`（机构未订购/权限不足/付费页跳转）、`no_download_button`（无对应下载按钮）、`caj_only`（仅 CAJ 无 PDF）、`download_failed`、`invalid_page`、`batch_limit_reached`、`daily_limit_reached`、`skipped_after_block`；
   - **撞码/频控/未登录整批立即停止**：遇到第一篇 `captcha_blocked`、`rate_limited` 或 `auth_required` 立即中止整批（绝不继续请求后续篇目，绝不切换多浏览器重试，默认不自动弹窗），剩余未尝试链接记为 `skipped_after_block` 并写入 `failed_urls.txt`；即使显式开启 `--open-in-desktop`，也最多打开 5 个标签页并带 0.5 秒间隔；
   - 所有落地 PDF 强制校验非空且文件头为 `%PDF-`，拦截 HTML 验证/登录/权限页伪装；
   - **双重硬刹车 + 全局限速**：默认单批硬上限 **500 篇**（`CNKI_BATCH_LIMIT` / `--batch-limit`）、单日硬上限 **3000 次**（`CNKI_DAILY_LIMIT` / `--daily-limit`，满 **100 次**先发软提醒 `CNKI_DAILY_WARN`），配合全局共享限速器（默认 `CNKI_RATE_LIMIT_RPS=1.0`），到上限即停防止账号风控冻结。
+- **`PLAYWRIGHT_BROWSERS_PATH` 多缓存版本错位排障**：
+  - 若本机存在多份 `ms-playwright` 缓存（例如默认 `%LOCALAPPDATA%\ms-playwright` 只有 `chromium-1259`，而 `uv` 环境的 Playwright 期望 `chromium-1248` 且位于 `D:\ms-playwright`），Playwright 自身会抛出误导性的 `Executable doesn't exist ... Please run playwright install`。**切勿盲目重下 139 MB 内核**：运行 `python "<技能目录>/scripts/cnki_preflight.py"` 会直接指出错位目录与期望修订号，设置 `PLAYWRIGHT_BROWSERS_PATH=<匹配缓存目录>` 或直接传 `--browser msedge` / `--browser chrome` 复用桌面浏览器即可。
 
 ---
 

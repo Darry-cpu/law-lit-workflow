@@ -1666,6 +1666,52 @@ print("OK")
         o_pr[-180:] if rc_pr != 0 else "",
     )
 
+    # 70) 回归（T1/T2/T3/T6/T10/T11）：统一视口+opacity验证码判定、实时运行态清单、Playwright多缓存诊断与解释器发现
+    t1_t11_code = f'''
+import json, os, sys, pathlib
+from unittest.mock import MagicMock, patch
+sys.path.insert(0, r"{SCR / 'cnki_downloader'}")
+import download as dl
+
+# T1/T2/T3: 统一 JS 视口相交 + 祖先 opacity 判据，不再用 locator.is_visible()
+assert "安全验证" not in dl.VISIBLE_CAPTCHA_MARKERS
+assert "opacity" in dl._JS_IS_VISUALLY_ON_SCREEN and "r.bottom <= 0" in dl._JS_IS_VISUALLY_ON_SCREEN
+p = MagicMock()
+p.evaluate.return_value = False
+assert dl.has_visible_tencent_captcha(p) is False and dl.has_visible_captcha_text(p) is False
+p.get_by_text.assert_not_called()
+
+# T6: 实时运行态 download_manifest.json (state=running -> completed)
+tmp_d = pathlib.Path(r"{tmp}") / "t6_manifest"
+tmp_d.mkdir(parents=True, exist_ok=True)
+os.environ["CNKI_MCP_HOME"] = str(tmp_d)
+pdf_f = tmp_d / "a.pdf"
+pdf_f.write_bytes(b"%PDF-1.7\\na")
+states = []
+def _f_dl(page, url, out_d, *, file_format="pdf"):
+    mf = json.loads((out_d / "download_manifest.json").read_text(encoding="utf-8"))
+    states.append((mf["state"], mf["summary"]["processed"]))
+    return pdf_f
+with patch.object(dl, "acquire_rate_limit", return_value=0.0), patch.object(dl, "download_one", side_effect=_f_dl):
+    dl._download_urls_on_page(MagicMock(), "桌面 msedge", ["https://kns.cnki.net/kcms2/article/abstract?v=t6"], tmp_d, delay=0, file_format="pdf")
+assert states == [("running", 0)], states
+
+# T11: 多缓存 Playwright 修订号错位诊断
+c1 = tmp_d / "c1"; c2 = tmp_d / "c2"
+(c1 / "chromium-1259").mkdir(parents=True); (c2 / "chromium-1248").mkdir(parents=True)
+with patch.object(dl, "_expected_chromium_revision", return_value="1248"), patch.object(dl, "_browser_dir_candidates", return_value=[c1, c2]):
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(c1)
+    diag = dl.diagnose_playwright_browsers()
+    assert diag["matched_dir"] == c2 and any(b == c1 for b, _ in diag["mismatched_caches"]), diag
+print("OK")
+'''
+    rc_t11, o_t11 = run([PY_MAIN, "-c", t1_t11_code])
+    check(
+        "回归：统一视口+opacity验证码判据、实时运行态清单与Playwright缓存错位诊断正常",
+        rc_t11 == 0 and "OK" in o_t11,
+        o_t11[-180:] if rc_t11 != 0 else "",
+    )
+
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

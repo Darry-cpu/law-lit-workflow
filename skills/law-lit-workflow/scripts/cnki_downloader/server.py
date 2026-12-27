@@ -37,8 +37,10 @@ def download_papers(
     batch_limit: int | None = None,
     daily_limit: int | None = None,
     open_in_desktop_on_block: bool = False,
+    headless: bool = False,
+    background: bool = False,
 ) -> str:
-    """下载知网论文 PDF/CAJ 到本地（撞码即停、单批 500/单日 3000 硬上限与全局限速、自动输出清单与 failed_urls.txt）。
+    """下载知网论文 PDF/CAJ 到本地（撞码即停、单批 500/单日 3000 硬上限与全局限速、实时增量清单与可选后台模式）。
 
     Args:
         urls: 知网官方域名（kns.cnki.net / *.cnki.net）文章摘要页 URL 列表
@@ -50,6 +52,8 @@ def download_papers(
         batch_limit: 单批下载硬上限（默认 500 篇；也可设 CNKI_BATCH_LIMIT）
         daily_limit: 本地单日下载尝试硬上限（默认 3000 次，达 100 次软提醒；也可设 CNKI_DAILY_LIMIT）
         open_in_desktop_on_block: 显式开启遇验证码/频控中止时用桌面浏览器打开受阻链接（默认 False，最多 5 个标签页并带间隔）
+        headless: 可选：无头模式运行浏览器（默认 False）
+        background: 设为 True 时立即转入后台并返回 PID 与 download_manifest.json 路径，避免 MCP 客户端 30 秒超时
 
     Returns:
         每篇论文的下载结果说明、清单路径及（如有未完成项）failed_urls.txt 续下路径。
@@ -114,6 +118,8 @@ def download_papers(
             cmd += ["--daily-limit", str(daily_limit)]
         if open_in_desktop_on_block:
             cmd += ["--open-in-desktop"]
+        if headless:
+            cmd += ["--headless"]
 
         env = os.environ.copy()
         browser_dir = dl.ensure_browser_path()
@@ -121,6 +127,31 @@ def download_papers(
             env["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_dir)
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUTF8", "1")
+
+        if background:
+            resolved_out = Path(out_dir) if out_dir else dl.get_default_out_dir()
+            resolved_out.mkdir(parents=True, exist_ok=True)
+            bg_urls = resolved_out / ".cnki_bg_urls.txt"
+            bg_log = resolved_out / "download_run.log"
+            bg_urls.write_text("\n".join(valid_urls) + "\n", encoding="utf-8")
+            bg_cmd = list(cmd)
+            bg_cmd[bg_cmd.index("--file") + 1] = str(bg_urls)
+            with bg_log.open("w", encoding="utf-8", errors="replace") as log_handle:
+                bg_proc = subprocess.Popen(
+                    bg_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    start_new_session=(sys.platform != "win32"),
+                )
+            rejected_note = f"[已跳过 {len(rejected_urls)} 个非知网官方摘要页链接]\n" if rejected_urls else ""
+            return (
+                f"{rejected_note}已转入后台启动下载（PID={bg_proc.pid}，共 {len(valid_urls)} 篇），避免客户端 30 秒超时。\n"
+                f"实时进度清单：{resolved_out / 'download_manifest.json'}（state='running' 表示进行中，'completed' 表示已结束）\n"
+                f"运行日志：{bg_log}\n"
+                "请稍后检查该目录与 download_manifest.json，切勿在运行期间重复提交同一批次。"
+            )
 
         try:
             with tmp_log_path.open("w", encoding="utf-8", errors="replace") as log_handle:

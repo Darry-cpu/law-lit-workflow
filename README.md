@@ -1,10 +1,10 @@
-# law-lit-workflow（v3.5）
+# law-lit-workflow（v3.6）
 
 法学文献与论文**端到端工作流 Skill**：一键安装 → P0 选题四问与法学红队批判 → 知网核心期刊精确白名单检索 → 域外法源（日本／德国／美国／台湾）按需获取 → 印刷页／边码定位精读 → 六类法源证据映射 → 三线写作 → 《中国法学》五语种引注核查 → 原生页下注 Word 静默交付。
 
 兼容 MiMo Desktop / MiMoCode、Claude Code、Cursor、Windsurf、Antigravity、WorkBuddy 等所有支持 `SKILL.md` 与 MCP 的 AI 助手。
 
-> **本文件说明的是 v3.5（2026-12-27）**。相较 v3.0.1 的增量见文末「变更记录」。
+> **本文件说明的是 v3.6（2026-12-27）**。相较 v3.0.1 的增量见文末「变更记录」。
 
 ---
 
@@ -233,6 +233,12 @@ skills/law-lit-workflow/
 ---
 
 ## 十、变更记录
+
+### v3.6（2026-12-27）——实测 17 项知网链路 Bug（T1–T17）全面修复（同步 `cnki-search-dl-mcp` v0.4.1）
+- **根治离屏滑块模板误报（T1–T4）**：`scripts/cnki_downloader/download.py` 废弃不判视口且不看 `opacity` 的 `locator.is_visible()`，将腾讯滑块 `#tcaptcha_transform_dy` 与验证/频控/权限文案统一为浏览器端 `_JS_IS_VISUALLY_ON_SCREEN` 单一判据（严格校验视口相交 + 元素及所有祖先 `opacity > 0.01`，排除 `y ≈ -1000000, opacity: 0` 预加载隐藏模板），并移除裸词 `"安全验证"`，10 篇实测零误报全通过
+- **实时运行态清单 + 可选后台模式与无头模式（T6, T8, T14）**：`download.py` 改为批前及每篇落地后原子刷新 `download_manifest.json`（新增 `state: "running" | "completed"`、`pid`、`summary.processed`）；`server.py` 新增 `background=True`（秒级返回 PID 与实时清单路径，避免 MCP 客户端 30 秒 `-32001` 超时）及可选 `headless=True` / `--headless` / `CNKI_DL_HEADLESS=1`
+- **自动解释器发现、缓存错位诊断与档案锁即时报错（T9–T11, T16）**：`download.py` 的 `_find_playwright_python()` 扩展扫描 `cnki-venv`、`uv/tools/cnki-mcp`、`uv/tools/cnki-search-dl-mcp`、`PATH` 知网 CLI 同级环境及 `~/.cnki-mcp` 自动委托；`cnki_preflight.py` 集成 `diagnose_playwright_browsers()` 直接定位多缓存修订号错位；`setup_cnki_mcp.py` 注入的 `_launch_cnki_context` 启动前即做档案锁检测，锁被占用时立刻明确报错不再卡满 30 秒超时
+- **补齐全部文档缺口与回归测试（T5, T7, T12–T17）**：`SKILL.md`、`references/cnki-and-pdf-guide.md` 与 `scripts/cnki_downloader/README.md` 补齐 `subject`（`SU=`）与 `keywords`（`KY=`）语义差异及多词拼接静默失真警示、知网 `v=` 链接 10 分钟时效、解释器选用、`-32001` 超时排查、真假滑块区分与 `PLAYWRIGHT_BROWSERS_PATH` 排障路径；自检 88 → **89 项**
 
 ### v3.5（2026-12-27）——同步 `cnki-search-dl-mcp` v0.4.0 四项安全加固
 - **撞验证码/频控/未登录整批即停 & 细分状态**：`scripts/cnki_downloader/download.py` 遇到第一篇 `captcha_blocked`、`rate_limited` 或 `auth_required` 立即中止整批（剩余篇目标记为 `skipped_after_block` 并写入 `failed_urls.txt`），绝不继续请求后续篇目，也不再跨 Playwright / Edge / Chrome 重试验证码；单独细分 `permission_denied`（权限不足/未订购/跳转付费页）、`no_download_button`（无下载按钮）与 `download_failed`；`scripts/cnki_downloader/server.py` 默认关闭 `open_in_desktop_on_block=False`，显式开启 `--open-in-desktop` 时最多打开 5 个标签页且间隔 0.5 秒

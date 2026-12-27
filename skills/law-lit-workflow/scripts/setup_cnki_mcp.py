@@ -47,9 +47,32 @@ RATELIMIT_PATCH_MARKER = "# [law-lit-workflow] global shared rate limiter"
 
 CHANNEL_HELPER_SNIPPET = f'''
 def _launch_cnki_context(chromium_type, **kwargs):  {CHANNEL_PATCH_MARKER}
-    """Launch persistent context with optional desktop Edge/Chrome fallback."""
+    """Launch persistent context with fail-fast lock check and desktop Edge/Chrome fallback."""
     import os as _os
+    import sys as _sys
     from pathlib import Path as _Path
+
+    _udir = kwargs.get("user_data_dir")
+    if _udir:
+        _p = _Path(str(_udir))
+        _locked = False
+        if _sys.platform != "win32" and ((_p / "SingletonLock").is_symlink() or (_p / "SingletonLock").exists()):
+            _locked = True
+        else:
+            for _rel in ("lockfile", "Default/Network/Cookies"):
+                _probe = _p / _rel
+                if _probe.exists():
+                    try:
+                        with open(_probe, "r+b"):
+                            pass
+                    except OSError:
+                        _locked = True
+                        break
+        if _locked:
+            raise RuntimeError(
+                f"知网浏览器档案锁被占用（{{_p}}），可能存在重复 MCP 实例、孤儿浏览器或正在运行的下载器。"
+                "请先运行 scripts/cnki_preflight.py 只读体检排查，切勿反复重载。"
+            )
 
     pref = (_os.environ.get("CNKI_BROWSER_CHANNEL") or "auto").strip().lower()
     if pref in ("msedge", "chrome"):

@@ -85,7 +85,7 @@ VISIBLE_CAPTCHA_MARKERS = (
     "拖动下方拼图完成验证",
     "拖动滑块",
     "人机验证",
-    "安全验证",
+    "请点击下方图片完成验证",
 )
 VISIBLE_RATE_LIMIT_MARKERS = (
     "访问过于频繁",
@@ -485,6 +485,97 @@ def _expected_chromium_revision() -> str | None:
     return None
 
 
+def diagnose_playwright_browsers() -> dict[str, Any]:
+    """诊断 Playwright 期望的 Chromium 修订号与本机各缓存目录的匹配/错位情况。"""
+    expected_rev = _expected_chromium_revision()
+    expected_dir_name = f"chromium-{expected_rev}" if expected_rev else None
+    env_val = (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+
+    seen: set[str] = set()
+    all_bases: list[Path] = []
+    if env_val:
+        p = Path(env_val)
+        seen.add(str(p).lower())
+        all_bases.append(p)
+    for base in _browser_dir_candidates():
+        key = str(base).lower()
+        if key not in seen:
+            seen.add(key)
+            all_bases.append(base)
+
+    matched_dir: Path | None = None
+    mismatched_caches: list[tuple[Path, list[str]]] = []
+    for base in all_bases:
+        try:
+            if not base.is_dir():
+                continue
+            revs = sorted(p.name for p in base.glob("chromium-*") if p.is_dir())
+            if expected_dir_name:
+                if (base / expected_dir_name).is_dir():
+                    if matched_dir is None:
+                        matched_dir = base
+                elif revs:
+                    mismatched_caches.append((base, revs))
+            elif revs and matched_dir is None:
+                matched_dir = base
+        except OSError:
+            continue
+
+    return {
+        "expected_revision": expected_rev,
+        "env_path": env_val or None,
+        "matched_dir": matched_dir,
+        "mismatched_caches": mismatched_caches,
+    }
+
+
+def _find_playwright_python() -> Path | None:
+    """扫描本机已安装 playwright 的 Python 解释器（覆盖 cnki-venv / uv tools / PATH 中知网 CLI 同级环境 / ~/.cnki-mcp）。"""
+    rel_py = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    roots: list[Path] = []
+    if os.environ.get("CNKI_MCP_VENV"):
+        roots.append(Path(os.environ["CNKI_MCP_VENV"]))
+    roots.append(Path.home() / ".law-lit-workflow" / "cnki-venv")
+
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        roots.append(Path(appdata) / "uv" / "tools" / "cnki-search-dl-mcp")
+        roots.append(Path(appdata) / "uv" / "tools" / "cnki-mcp")
+    roots.append(Path.home() / ".local" / "share" / "uv" / "tools" / "cnki-search-dl-mcp")
+    roots.append(Path.home() / ".local" / "share" / "uv" / "tools" / "cnki-mcp")
+    roots.append(Path.home() / ".cnki-mcp")
+    roots.append(Path.home() / ".cnki-mcp" / ".venv")
+    roots.append(Path.home() / ".cnki-mcp" / "venv")
+
+    for cli_name in ("cnki-search-dl-mcp", "cnki-mcp"):
+        hit = shutil.which(cli_name)
+        if hit:
+            exe_p = Path(hit).resolve()
+            if exe_p.parent.name.lower() in ("scripts", "bin"):
+                roots.append(exe_p.parent.parent)
+
+    cur_exe = str(Path(sys.executable).resolve()).lower()
+    seen: set[str] = set()
+    for root in roots:
+        py = root / rel_py
+        try:
+            if not py.is_file():
+                continue
+            key = str(py.resolve()).lower()
+            if key == cur_exe or key in seen:
+                continue
+            seen.add(key)
+            # 快速确认该虚拟环境确实安装了 playwright 包
+            has_pw = (root / "Lib" / "site-packages" / "playwright").is_dir() or any(
+                (root / "lib").glob("python*/site-packages/playwright")
+            )
+            if has_pw:
+                return py
+        except OSError:
+            continue
+    return None
+
+
 def ensure_browser_path() -> Path | None:
     """回填 PLAYWRIGHT_BROWSERS_PATH：精确匹配当前 playwright 期望的 chromium-<rev> 目录。"""
     expected_rev = _expected_chromium_revision()
@@ -799,28 +890,80 @@ def validate_downloaded_file(path: Path) -> None:
         raise DownloadFailedError("下载文件头不是合法 %PDF- 格式，已自动清理无效文件。")
 
 
+_JS_IS_VISUALLY_ON_SCREEN = """
+const isVisuallyOnScreen = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) return false;
+    if (r.top < -5000 || r.left < -5000) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+        const st = window.getComputedStyle(cur);
+        if (!st) break;
+        if (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse') {
+            return false;
+        }
+        const op = parseFloat(st.opacity);
+        if (!Number.isNaN(op) && op <= 0.01) {
+            return false;
+        }
+        const cr = cur.getBoundingClientRect();
+        if (cr && (cr.top < -5000 || cr.left < -5000)) {
+            return false;
+        }
+        if ((st.overflow === 'hidden' || st.overflowY === 'hidden' || st.overflow === 'clip') && cr && (cr.width <= 0 || cr.height <= 0)) {
+            return false;
+        }
+        cur = cur.parentElement;
+    }
+    return true;
+};
+"""
+
+
 def _has_visible_markers(page, markers: tuple[str, ...]) -> bool:
-    for marker in markers:
-        try:
-            matches = page.get_by_text(marker, exact=False)
-            count = min(matches.count(), 5)
-            for idx in range(count):
-                if matches.nth(idx).is_visible():
-                    return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
-
-
-def has_visible_tencent_captcha(page) -> bool:
-    """精准检测腾讯滑块验证码是否实际显示在视口内（排除 top:-1000000px 隐藏容器）。"""
+    """统一基于视口相交 + 祖先 opacity/display/visibility 判定文案是否真实可见（杜绝离屏/opacity:0 隐藏模板误报）。"""
+    if not markers:
+        return False
     try:
         return bool(
             page.evaluate(
-                """() => {
+                f"""(markers) => {{
+                    {_JS_IS_VISUALLY_ON_SCREEN}
+                    if (!document.body) return false;
+                    const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+                    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                    let node;
+                    while ((node = walker.nextNode())) {{
+                        const txt = (node.nodeValue || '').trim();
+                        if (!txt) continue;
+                        const parent = node.parentElement;
+                        if (!parent || skipTags.has(parent.tagName)) continue;
+                        if (!markers.some((m) => txt.includes(m))) continue;
+                        if (isVisuallyOnScreen(parent)) return true;
+                    }}
+                    return false;
+                }}""",
+                list(markers),
+            )
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def has_visible_tencent_captcha(page) -> bool:
+    """使用与文案判定完全一致的视口相交 + 祖先 opacity 标准检测腾讯滑块验证码是否真实显示在屏幕上。"""
+    try:
+        return bool(
+            page.evaluate(
+                f"""() => {{
+                    {_JS_IS_VISUALLY_ON_SCREEN}
                     const cap = document.querySelector('#tcaptcha_transform_dy');
-                    return !!(cap && cap.getBoundingClientRect().top >= 0);
-                }"""
+                    return isVisuallyOnScreen(cap);
+                }}"""
             )
         )
     except Exception:  # noqa: BLE001
@@ -962,8 +1105,12 @@ def write_download_manifest(
     *,
     file_format: str,
     browser_chain: list[str],
+    state: str = "completed",
+    total_expected: int | None = None,
+    started_at: str | None = None,
+    write_failed_file: bool = True,
 ) -> tuple[Path, Path | None]:
-    """写出 download_manifest.json 与（有失败项时）failed_urls.txt 供一键断点续下。"""
+    """写出 download_manifest.json（支持运行中增量 state=running 与终态 state=completed）及 failed_urls.txt。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     status_counts: dict[str, int] = {}
     for rec in records:
@@ -971,14 +1118,21 @@ def write_download_manifest(
 
     succeeded = status_counts.get("success", 0)
     failed_records = [r for r in records if r.status != "success"]
+    now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+    total_count = total_expected if total_expected is not None else len(records)
     manifest = {
         "schema": MANIFEST_SCHEMA,
-        "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "state": state,
+        "pid": os.getpid(),
+        "started_at": started_at or now_iso,
+        "updated_at": now_iso,
+        "generated_at": now_iso,
         "out_dir": str(out_dir),
         "file_format": file_format,
         "browser_chain": browser_chain,
         "summary": {
-            "total": len(records),
+            "total": total_count,
+            "processed": len(records),
             "succeeded": succeeded,
             "failed": len(failed_records),
             "status_counts": status_counts,
@@ -987,7 +1141,15 @@ def write_download_manifest(
     }
 
     manifest_path = out_dir / "download_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp_manifest = manifest_path.with_name(f"{manifest_path.name}.tmp-{os.getpid()}")
+    try:
+        tmp_manifest.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_manifest, manifest_path)
+    finally:
+        tmp_manifest.unlink(missing_ok=True)
+
+    if not write_failed_file:
+        return manifest_path, None
 
     failed_path = out_dir / "failed_urls.txt"
     if failed_records:
@@ -1013,11 +1175,32 @@ def _download_urls_on_page(
     batch_limit: int | None = None,
     daily_limit: int | None = None,
     warned_state: dict[str, bool] | None = None,
+    browser_chain: list[str] | None = None,
+    started_at: str | None = None,
 ) -> list[DownloadRecord]:
     records: list[DownloadRecord] = []
     warned = warned_state if warned_state is not None else {"printed": False}
     eff_batch_limit = resolve_batch_limit(batch_limit)
     eff_daily_limit = resolve_daily_limit(daily_limit)
+    eff_chain = browser_chain if browser_chain is not None else [engine_name]
+    batch_started = started_at or datetime.datetime.now().isoformat(timespec="seconds")
+
+    def _flush_progress() -> None:
+        try:
+            write_download_manifest(
+                out_dir,
+                records,
+                file_format=file_format,
+                browser_chain=eff_chain,
+                state="running",
+                total_expected=len(urls),
+                started_at=batch_started,
+                write_failed_file=False,
+            )
+        except OSError:
+            pass
+
+    _flush_progress()
 
     def _stop_batch(trigger_url: str, status: str, err_msg: str, remaining_urls: list[str]) -> None:
         print(f"    [整批立即中止/{status}] {err_msg}", file=sys.stderr, flush=True)
@@ -1027,6 +1210,7 @@ def _download_urls_on_page(
             print(f"    [已停止剩余 {len(remaining_urls)} 篇] 绝不继续请求或切浏览器重试。", file=sys.stderr, flush=True)
             for rem_url in remaining_urls:
                 records.append(DownloadRecord(url=rem_url, status="skipped_after_block", engine=engine_name, error=stop_reason, retryable=False))
+        _flush_progress()
 
     for i, url in enumerate(urls, 1):
         if (i - 1) >= eff_batch_limit:
@@ -1034,6 +1218,7 @@ def _download_urls_on_page(
             print(f"  [单批上限中止] {reason}", file=sys.stderr, flush=True)
             for rem_url in urls[i - 1 :]:
                 records.append(DownloadRecord(url=rem_url, status="batch_limit_reached", engine=engine_name, error=reason, retryable=False))
+            _flush_progress()
             break
 
         quota = check_and_record_attempt(daily_limit=eff_daily_limit)
@@ -1057,6 +1242,7 @@ def _download_urls_on_page(
                         retryable=False,
                     )
                 )
+            _flush_progress()
             break
 
         acquire_rate_limit()
@@ -1092,6 +1278,7 @@ def _download_urls_on_page(
             status = "invalid_page" if "摘要页打开异常" in err_str else "error"
             print(f"    失败({status})：{err_str}", file=sys.stderr, flush=True)
             records.append(DownloadRecord(url=url, status=status, engine=engine_name, error=err_str, retryable=False))
+        _flush_progress()
         if i < len(urls) and delay > 0:
             time.sleep(delay)
     return records
@@ -1108,6 +1295,9 @@ def _try_download_batch_with_engine(
     batch_limit: int | None = None,
     daily_limit: int | None = None,
     warned_state: dict[str, bool] | None = None,
+    headless: bool = False,
+    browser_chain: list[str] | None = None,
+    started_at: str | None = None,
 ) -> list[DownloadRecord]:
     from playwright.sync_api import sync_playwright
 
@@ -1132,6 +1322,8 @@ def _try_download_batch_with_engine(
                     batch_limit=batch_limit,
                     daily_limit=daily_limit,
                     warned_state=warned_state,
+                    browser_chain=browser_chain,
+                    started_at=started_at,
                 )
             finally:
                 try:
@@ -1146,7 +1338,7 @@ def _try_download_batch_with_engine(
                         pass
 
         launch_kwargs: dict = {
-            "headless": False,
+            "headless": bool(headless),
             "viewport": {"width": 1280, "height": 800},
             "locale": "zh-CN",
         }
@@ -1168,6 +1360,8 @@ def _try_download_batch_with_engine(
                 batch_limit=batch_limit,
                 daily_limit=daily_limit,
                 warned_state=warned_state,
+                browser_chain=browser_chain,
+                started_at=started_at,
             )
         finally:
             try:
@@ -1203,6 +1397,12 @@ def main(argv: list[str] | None = None) -> int:
         "--open-in-desktop",
         action="store_true",
         help="显式开启：遇验证码/频控中止时，用桌面浏览器打开受阻链接（默认关闭，且最多打开 5 个标签页并带间隔）",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        default=os.environ.get("CNKI_DL_HEADLESS", "").strip().lower() in ("1", "true", "yes"),
+        help="可选：以无头模式运行浏览器（默认有界面以降低知网风控触发率；也可设 CNKI_DL_HEADLESS=1）",
     )
     parser.add_argument("--list-browsers", action="store_true", help="仅探测并列出本机可用浏览器后退出")
     args = parser.parse_args(argv)
@@ -1257,17 +1457,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"请在浏览器窗口完成验证/下载后，将文件归入本次任务目录：{out_dir}")
         return 0
 
-    # 若当前系统 Python 未装 playwright，但本技能独立知网 venv 已安装，则自动无缝转交给 venv Python
+    # 若当前 Python 未装 playwright，自动扫描并委托给本机已装 playwright 的虚拟环境（cnki-venv / uv tools / PATH 中知网 CLI 环境）
     import importlib.util
 
     if importlib.util.find_spec("playwright") is None and os.environ.get("_CNKI_DL_REEXEC") != "1":
-        venv_root = Path(os.environ.get("CNKI_MCP_VENV") or (Path.home() / ".law-lit-workflow" / "cnki-venv"))
-        venv_py = venv_root / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-        if venv_py.is_file():
+        venv_py = _find_playwright_python()
+        if venv_py is not None:
+            print(f"[自动切换解释器] 当前 Python 未安装 playwright，已委托给：{venv_py}", flush=True)
             re_env = os.environ.copy()
             re_env["_CNKI_DL_REEXEC"] = "1"
             re_argv = list(argv) if argv is not None else sys.argv[1:]
             return subprocess.run([str(venv_py), str(Path(__file__).resolve()), *re_argv], env=re_env).returncode
+        print(
+            "当前 Python 未安装 playwright，且未探测到已装 playwright 的知网虚拟环境（cnki-venv / uv tools）。\n"
+            "处理办法：请运行 `python scripts/setup_cnki_mcp.py --install`，或显式使用已装 playwright 的 Python 解释器运行本脚本。",
+            file=sys.stderr,
+        )
+        return 3
 
     plan = build_browser_plan(
         preferred=args.browser,
@@ -1313,6 +1519,7 @@ def main(argv: list[str] | None = None) -> int:
     warned_state = {"printed": False}
     launched = False
     last_launch_error = ""
+    batch_started = datetime.datetime.now().isoformat(timespec="seconds")
 
     try:
         for idx, engine in enumerate(plan):
@@ -1329,6 +1536,9 @@ def main(argv: list[str] | None = None) -> int:
                     batch_limit=args.batch_limit,
                     daily_limit=args.daily_limit,
                     warned_state=warned_state,
+                    headless=args.headless,
+                    browser_chain=chain_names,
+                    started_at=batch_started,
                 )
                 launched = True
                 # 只要浏览器成功启动并执行，绝不再切换其他浏览器重试（撞码/频控/未登录已整批停止）
@@ -1357,6 +1567,9 @@ def main(argv: list[str] | None = None) -> int:
         all_records,
         file_format=args.format,
         browser_chain=chain_names,
+        state="completed",
+        total_expected=len(urls),
+        started_at=batch_started,
     )
 
     block_urls = [r.url for r in all_records if r.status in ("captcha_blocked", "rate_limited", "auth_required")]
