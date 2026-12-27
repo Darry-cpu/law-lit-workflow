@@ -43,6 +43,7 @@ TSINGHUA_PYPI = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
 CHANNEL_PATCH_MARKER = "# [law-lit-workflow] multi-browser channel fallback"
 LOGIN_PATCH_MARKER = "# [law-lit-workflow] skip headless ensure_login lock contention"
+RATELIMIT_PATCH_MARKER = "# [law-lit-workflow] global shared rate limiter"
 
 CHANNEL_HELPER_SNIPPET = f'''
 def _launch_cnki_context(chromium_type, **kwargs):  {CHANNEL_PATCH_MARKER}
@@ -305,9 +306,40 @@ def _patch_launch_file(path: Path, target_call: str, replacement_call: str) -> t
     return "patched", f"已注入桌面 Edge/Chrome 通道回退（已备份 .bak）：{path}"
 
 
+def patch_ratelimit(path: Path) -> tuple[str, str]:
+    """幂等修补 cnki_mcp/core/ratelimit.py：将每次新建的 RateLimiter() 改为进程内全局共享限速器。"""
+    if not path.is_file():
+        return "missing", f"未找到 {path}"
+    src = path.read_text(encoding="utf-8", errors="replace")
+    if RATELIMIT_PATCH_MARKER in src:
+        return "already_patched", f"已启用全局共享限速器（{path.name}）"
+    target = "RateLimiter().acquire()"
+    if target not in src:
+        return "warn", f"未匹配到 {target}（跳过 {path.name}）"
+
+    helper = (
+        f"\n_SHARED_RATE_LIMITER = None  {RATELIMIT_PATCH_MARKER}\n"
+        "def _get_shared_rate_limiter():\n"
+        "    global _SHARED_RATE_LIMITER\n"
+        "    if _SHARED_RATE_LIMITER is None:\n"
+        "        _SHARED_RATE_LIMITER = RateLimiter()\n"
+        "    return _SHARED_RATE_LIMITER\n"
+    )
+    m_dec = re.search(r"(?m)^def rate_limited\b", src)
+    if not m_dec:
+        return "warn", f"未匹配到 def rate_limited（跳过 {path.name}）"
+    new_src = src[: m_dec.start()] + helper + "\n\n" + src[m_dec.start() :]
+    new_src = new_src.replace(target, "_get_shared_rate_limiter().acquire()")
+
+    compile(new_src, str(path), "exec")
+    _backup_once(path)
+    path.write_text(new_src, encoding="utf-8")
+    return "patched", f"已修复为全局共享限速器（已备份 .bak）：{path}"
+
+
 def patch_cnki_mcp_package(pkg_dir: Path) -> dict[str, tuple[str, str]]:
-    """对单个 cnki_mcp 包目录应用全套补丁（登录锁 + 多浏览器通道回退）。"""
-    return {
+    """对单个 cnki_mcp 包目录应用全套补丁（登录锁 + 多浏览器通道回退 + 全局共享限速器）。"""
+    results = {
         "tool_registry": patch_tool_registry(pkg_dir / "server" / "tool_registry.py"),
         "runtime": _patch_launch_file(
             pkg_dir / "core" / "runtime.py",
@@ -320,6 +352,10 @@ def patch_cnki_mcp_package(pkg_dir: Path) -> dict[str, tuple[str, str]]:
             "_launch_cnki_context(p.chromium, ",
         ),
     }
+    rl_path = pkg_dir / "core" / "ratelimit.py"
+    if rl_path.is_file():
+        results["ratelimit"] = patch_ratelimit(rl_path)
+    return results
 
 
 def ensure_cnki_default_profile(

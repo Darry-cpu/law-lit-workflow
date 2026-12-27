@@ -1,10 +1,10 @@
-# law-lit-workflow（v3.4）
+# law-lit-workflow（v3.5）
 
 法学文献与论文**端到端工作流 Skill**：一键安装 → P0 选题四问与法学红队批判 → 知网核心期刊精确白名单检索 → 域外法源（日本／德国／美国／台湾）按需获取 → 印刷页／边码定位精读 → 六类法源证据映射 → 三线写作 → 《中国法学》五语种引注核查 → 原生页下注 Word 静默交付。
 
 兼容 MiMo Desktop / MiMoCode、Claude Code、Cursor、Windsurf、Antigravity、WorkBuddy 等所有支持 `SKILL.md` 与 MCP 的 AI 助手。
 
-> **本文件说明的是 v3.4（2026-12-27）**。相较 v3.0.1 的增量见文末「变更记录」。
+> **本文件说明的是 v3.5（2026-12-27）**。相较 v3.0.1 的增量见文末「变更记录」。
 
 ---
 
@@ -233,6 +233,12 @@ skills/law-lit-workflow/
 ---
 
 ## 十、变更记录
+
+### v3.5（2026-12-27）——同步 `cnki-search-dl-mcp` v0.4.0 四项安全加固
+- **撞验证码/频控/未登录整批即停 & 细分状态**：`scripts/cnki_downloader/download.py` 遇到第一篇 `captcha_blocked`、`rate_limited` 或 `auth_required` 立即中止整批（剩余篇目标记为 `skipped_after_block` 并写入 `failed_urls.txt`），绝不继续请求后续篇目，也不再跨 Playwright / Edge / Chrome 重试验证码；单独细分 `permission_denied`（权限不足/未订购/跳转付费页）、`no_download_button`（无下载按钮）与 `download_failed`；`scripts/cnki_downloader/server.py` 默认关闭 `open_in_desktop_on_block=False`，显式开启 `--open-in-desktop` 时最多打开 5 个标签页且间隔 0.5 秒
+- **默认双重硬上限与全局共享限速器**：`download.py` / `server.py` 默认启用单批硬上限 500 篇（`CNKI_BATCH_LIMIT` / `--batch-limit`）、单日硬上限 3000 次（`CNKI_DAILY_LIMIT` / `--daily-limit`，保留 100 次软提醒）及进程内全局共享限速器（默认 `CNKI_RATE_LIMIT_RPS=1.0`）；`scripts/setup_cnki_mcp.py` 的 `patch_cnki_mcp_package()` 新增幂等修补 `cnki_mcp/core/ratelimit.py`，修复上游每次调用新建 `RateLimiter()` 导致 1 次/秒限速失效的问题
+- **新旧服务隔离与只读诊断纪律**：`scripts/cnki_preflight.py` 将内置 `cnki-mcp` 与独立一体化 `cnki-search-dl-mcp` 按家族分离统计，`--fix` 绝不跨服务误杀对方及其活链浏览器；`SKILL.md` 与 `references/cnki-and-pdf-guide.md` 改为连续超时先跑只读 `cnki_preflight.py` 汇报、禁止 AI 自动执行 `--fix`，并明确客户端只留一套知网入口
+- **严格期刊查询规程对齐 & 自检扩充**：`SKILL.md` 与 `references/cnki-and-pdf-guide.md` 同步标注使用 `cnki-search-dl-mcp` v0.4.0 的 `check-journal-index` 时，非精确匹配须以「非精确匹配」候选列表交用户确认、收录标签须保留年份口径；自检 86 → **88 项**（新增撞码即停/单批单日硬上限/权限与无按钮分类、体检服务家族隔离与全局限速器补丁回归用例）
 
 ### v3.4（2026-12-27）——知网检索与下载链路全面加固（同步 `cnki-search-dl-mcp` v0.3.1）
 - **下载器精准状态分类与防假 PDF**：`scripts/cnki_downloader/download.py` 区分 `success`、`auth_required`（`.icon-notlogged` 与 `fsso.cnki.net`/`login.cnki.net`/CARSI/SSO 重定向）、`captcha_blocked`（`#tcaptcha_transform_dy` 视口可见判定 + 页面可见验证文案）、`caj_only`、`invalid_page`、`daily_limit_reached`；所有落地 PDF 强制校验非空与 `%PDF-` 魔数头；修复多引擎回退时覆盖不可重试失败的缺陷

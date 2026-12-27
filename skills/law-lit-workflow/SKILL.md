@@ -55,7 +55,7 @@ description: 法学文献与论文端到端工作流：一键安装与免 uv 知
 
 > 登录排障、多实例锁与免 MCP 网页导出详规见 `references/cnki-and-pdf-guide.md`；域外来源分工与访问红线见 `references/comparative-sources-guide.md`。
 
-1. **只读探路**：串行调一次 `cnki-mcp` 的 `get-info-by-detail`（已知法学论文主标题），返回含摘要即直接检索（不再调 `login`）；报需登录时仅调一次 `login`；连续两次超时立即跑 `scripts/cnki_preflight.py --fix`。
+1. **只读探路**：串行调一次 `cnki-mcp` 的 `get-info-by-detail`（已知法学论文主标题），返回含摘要即直接检索（不再调 `login`）；报需登录时仅调一次 `login`；连续两次超时**先跑只读 `scripts/cnki_preflight.py` 诊断并汇报，不自动执行 `--fix`**（征得确认后再清）。若使用 `cnki-search-dl-mcp` 的 `check-journal-index`，非精确匹配返回候选清单绝不猜第一条，且收录标签须保留年份口径。
 2. **第一轮检索**：算滚动五年窗口，调 `advanced-search`——**检索词必传 `subject`（禁用 `keywords`，多概念勿在单字段内用空格拼接，分传 `subject`＋`abstract` 或用 `easy-search` 补捞）**，`year_from`/`year_to` 同传，`source_types=["CSSCI", "北大核心"]`，`sort_by="相关度"`，`limit=50`。**国内主线条件一律不变**。
 3. **脚本确定性白名单过滤（禁心算包含匹配）**：将 `cnki-mcp` JSON 或网页导出的 RefWorks/GB-T 7714 `.txt`、`.csv` 传入：
    ```powershell
@@ -70,7 +70,7 @@ description: 法学文献与论文端到端工作流：一键安装与免 uv 知
 ## P2 全文下载与任务子目录隔离
 
 1. 建专属目录 `%USERPROFILE%\Downloads\知网文献\<YYYY-MM-DD>_<主题短名>\`（续作沿用旧目录），绝对路径写入 `plan/sources.md` 顶部并登记 D 编号台账。
-2. **P1→P2 释放锁四步**（详规见 `references/cnki-and-pdf-guide.md`）：① 拿全 URL 写入 `plan/sources.md` → ② 调 `cnki-mcp` 的 **`logout`** 释放档案锁（使用独立 `cnki-search-dl-mcp` 或 `CNKI_CDP_URL` 时免手动） → ③ 批量下载（优先 `python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<任务子目录>" --delay 4 --open-in-desktop`，自动校验 `%PDF-`、区分 `auth_required`/`captcha_blocked`/`caj_only` 并生成 `download_manifest.json` 与 `failed_urls.txt` 断点续下；单篇补漏用 `cnki-dl`） → ④ 需补检再 `login`。
+2. **P1→P2 释放锁四步**（详规见 `references/cnki-and-pdf-guide.md`）：① 拿全 URL 写入 `plan/sources.md` → ② 调 `cnki-mcp` 的 **`logout`** 释放档案锁（独立 `cnki-search-dl-mcp` 用独立目录 `~/.cnki-search-dl-mcp` 或 `CNKI_CDP_URL` 免手动） → ③ 批量下载（优先 `python "<技能目录>/scripts/cnki_downloader/download.py" --file urls.txt --out "<任务子目录>" --delay 4`，默认单批 500／单日 3000 硬上限与全局限速、默认不自动弹窗，遇首个 `captcha_blocked`/`rate_limited`/`auth_required` 立即停整批写 `failed_urls.txt`，`permission_denied`/`no_download_button` 单独分类；单篇补漏用 `cnki-dl`） → ④ 需补检再 `login`。
 3. 重命名落地 PDF（或归档外部补给 PDF），核对首页刊眉补全真实路径与起止印刷页码回填 `plan/sources.md`。
 4. **域外全文（仅在 P0 启用时）走 `scripts/foreign_fetch.py`**（详规见 `references/comparative-sources-guide.md`）：① `source` 单件法源查询（日本 e-Gov、德国 Gesetze im Internet、美国 GovInfo USC／eCFR／CourtListener、台湾官方页）；② `fetch` 开放 PDF 硬验收（非 `%PDF-` 或 HTML 假 PDF 拒收，其余转人工/OCR 待核）；③ `import --import-dir` 本地合法文件 SHA-256 去重入账；④ `openalex --work-id` 按需缓存 PDF（需 `OPENALEX_API_KEY`，默认单任务上限 10 份；大陆中文仍走知网）。未知合法域名可用 `--allow-domain <host>` 放行或走 `import`；域外 PDF 按法域分存 `JP/`、`DE/`、`TW/`、`US/` 子目录，台账统一用 `ledger.py check|stats|normalize|upsert|remove` 维护。
 5. **台湾通道（默认组件，客户端无关注册）**：`taiwan-law` 为第三方公共远程 MCP（`https://legaltech.org.tw/mcp`，免密钥免登录），`setup_env.py --install` 默认注册并启用（`--no-taiwan` 可跳过，`setup_cnki_mcp.py --register-taiwan` 可单补，11 类客户端适配与 JSONC/TOML 保护见 `comparative-sources-guide.md`）。取数后经 `foreign_fetch.py source --region TW --from-mcp <结果.json> --ledger plan/sources.md` 按 `TW-` 前缀入账，引用官方原文前先用 `verify_taiwan_citations` 核引文；未启用时降级为直连或人工导入。

@@ -147,18 +147,25 @@ def classify(procs: list[dict]) -> dict:
     def cmd(p: dict) -> str:
         return (p.get("CommandLine") or "").lower()
 
-    servers = {
-        pid
-        for pid, p in by_pid.items()
-        if ("cnki-mcp" in cmd(p) or "cnki-search-dl-mcp" in cmd(p) or "cnki_search_dl_mcp" in cmd(p))
-        and re.search(r"\bserve\b", cmd(p))
-    }
+    def _is_unified_server(cmdline: str) -> bool:
+        return ("cnki-search-dl-mcp" in cmdline or "cnki_search_dl_mcp" in cmdline) and bool(
+            re.search(r"\bserve\b", cmdline)
+        )
+
+    def _is_legacy_server(cmdline: str) -> bool:
+        if _is_unified_server(cmdline):
+            return False
+        return ("cnki-mcp" in cmdline or "cnki_mcp" in cmdline) and bool(re.search(r"\bserve\b", cmdline))
+
+    # 严格按服务家族分离统计：不把 cnki-mcp 与 cnki-search-dl-mcp 混为一类，避免 --fix 跨服务误杀
+    servers = {pid for pid, p in by_pid.items() if _is_legacy_server(cmd(p))}
+    unified_servers = {pid for pid, p in by_pid.items() if _is_unified_server(cmd(p))}
     drivers = {pid for pid, p in by_pid.items() if "node" in cmd(p) and "run-driver" in cmd(p)}
     chrome_main = {
         pid
         for pid, p in by_pid.items()
         if any(b in cmd(p) for b in ("chrome", "chromium", "msedge", "microsoft edge", "microsoft-edge"))
-        and (".cnki-mcp" in cmd(p) or (home_marker and home_marker in cmd(p)))
+        and bool(home_marker and home_marker in cmd(p))
         and "--type=" not in cmd(p)
     }
 
@@ -167,7 +174,7 @@ def classify(procs: list[dict]) -> dict:
         cur = pid
         while cur and cur not in seen:
             seen.add(cur)
-            if cur in servers or cur in drivers:
+            if cur in servers or cur in unified_servers or cur in drivers:
                 return True
             parent = by_pid.get(cur, {}).get("ParentProcessId")
             cur = int(parent) if parent else 0
@@ -215,6 +222,7 @@ def classify(procs: list[dict]) -> dict:
     return {
         "by_pid": by_pid,
         "servers": sorted(servers),
+        "unified_servers": sorted(unified_servers),
         "drivers": sorted(drivers),
         "chrome_main": sorted(chrome_main),
         "live_chrome": sorted(live_chrome),
@@ -362,6 +370,12 @@ def main() -> int:
     else:
         print("  ℹ 当前未检测到运行中的检索服务进程（按需懒加载或尚未调用）")
 
+    if info["unified_servers"]:
+        print(
+            f"  ℹ 检测到独立一体化 cnki-search-dl-mcp 进程 {info['unified_servers']}（--fix 不会终止它；"
+            "注意客户端配置里建议在「cnki-search-dl」与「cnki-mcp + cnki-dl」间二选一，只留一套入口）"
+        )
+
     print("== 3. 孤儿浏览器 ==")
     if not info["orphans"]:
         print("  无")
@@ -396,9 +410,11 @@ def main() -> int:
     dl = _load_dl_module()
     if dl is not None and hasattr(dl, "get_today_quota_usage"):
         today_date, today_used, warn_th, hard_lim = dl.get_today_quota_usage()
-        lim_desc = f"硬上限 {hard_lim} 次" if hard_lim is not None else "未设硬上限（默认仅软提醒）"
-        warn_desc = f"软提醒阈值 {warn_th} 次" if warn_th is not None else "已关闭软提醒"
-        print(f"  今日（{today_date}）本地下载尝试：{today_used} 次（{warn_desc}；{lim_desc}）")
+        batch_lim = dl.resolve_batch_limit() if hasattr(dl, "resolve_batch_limit") else 500
+        print(
+            f"  今日（{today_date}）本地下载尝试：{today_used} 次"
+            f"（软提醒阈值 {warn_th} 次；单批硬上限 {batch_lim} 篇；单日硬上限 {hard_lim} 次）"
+        )
 
     if args.fix or args.restart_mcp:
         print("\n== 执行清理 ==")

@@ -1,21 +1,24 @@
 # -*- coding: utf-8 -*-
-"""知网论文 PDF/CAJ 下载工具（多浏览器风控回退、精准状态分类、清单断点续下、可选 CDP 与日频提醒）。
+"""知网论文 PDF/CAJ 下载工具（撞码即停、单批/单日硬上限与全局限速、精准状态分类、清单断点续下、可选 CDP）。
 
 特性：
 1. 官方域名白名单校验：仅放行知网官方域名（kns.cnki.net 及 *.cnki.net）带 v 参数的摘要页。
 2. 精准状态分类：区分 `success`、`auth_required`（含 CARSI/SSO/fsso 重定向与未登录标记）、
-   `captcha_blocked`（腾讯滑块可见性 + 可见验证文案）、`caj_only`、`invalid_page`、`daily_limit_reached`，
-   并对落地 PDF 做 `%PDF-` 文件头与非空校验。
-3. 清单与断点续下：每次自动在保存目录写出 `download_manifest.json`，有未完成项时生成
+   `captcha_blocked`（腾讯滑块可见性 + 可见安全验证文案）、`rate_limited`（频控文案）、
+   `permission_denied`（权限不足/未订购/付费跳转）、`no_download_button`（无对应下载按钮）、
+   `caj_only`、`download_failed`、`invalid_page`、`batch_limit_reached`、`daily_limit_reached`、
+   `skipped_after_block`，并对落地 PDF 做 `%PDF-` 文件头与非空校验。
+3. 撞码/频控/未登录整批立即停止：遇到第一篇 `captcha_blocked`、`rate_limited` 或 `auth_required`
+   立刻停止本批剩余下载，绝不继续请求后续篇目，也绝不切多浏览器反复重试；默认不自动弹出桌面标签页。
+4. 双重硬刹车与全局限速：默认单批硬上限 500 篇（`CNKI_BATCH_LIMIT` / `--batch-limit`）、单日硬上限
+   3000 次（`CNKI_DAILY_LIMIT` / `--daily-limit`，达 100 次软提醒），配合进程内全局共享限速器控频。
+5. 清单与断点续下：每次自动在保存目录写出 `download_manifest.json`，有未完成项时生成
    `failed_urls.txt`，可直接 `--file failed_urls.txt` 续下。
-4. 轻量日频提醒：记录当日下载尝试并在达阈值（默认 100）时温和提醒；可选 `--daily-limit` / `CNKI_DAILY_LIMIT` 硬上限。
-5. 不锁死 Playwright 内置 Chromium：精确校验 Playwright 修订号，缺失或遇风控时自动切换桌面 Edge/Chrome，
-   并支持可选 `--cdp-url`（或 CNKI_CDP_URL）直连用户已打开的 Chrome 调试会话。
 
 用法：
     python download.py --file urls.txt --out "<本次任务子文件夹>"
-    python download.py --file "<任务子文件夹>/failed_urls.txt" --out "<任务子文件夹>" --open-in-desktop
-    python download.py --file urls.txt --browser msedge --format auto --open-in-desktop
+    python download.py --file "<任务子文件夹>/failed_urls.txt" --out "<任务子文件夹>"
+    python download.py --file urls.txt --browser msedge --format auto
     python download.py --file urls.txt --cdp-url http://127.0.0.1:9222 --out "<目标目录>"
     python download.py --list-browsers
 """
@@ -37,6 +40,7 @@ import webbrowser
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 ABSTRACT_RE = re.compile(r"(?:^|/)kcms2/article/abstract\?(?:[^#]*&)?v=[^&#]+", re.I)
@@ -44,6 +48,11 @@ CNKI_ALLOWED_DOMAINS = ("kns.cnki.net", "cnki.net")
 MANIFEST_SCHEMA = "cnki-dl.manifest.v1"
 QUOTA_SCHEMA = "cnki-search-dl.quota.v1"
 DEFAULT_WARNING_THRESHOLD = 100
+DEFAULT_BATCH_LIMIT = 500
+DEFAULT_DAILY_LIMIT = 3000
+DEFAULT_RATE_LIMIT_RPS = 1.0
+DEFAULT_DESKTOP_OPEN_MAX_TABS = 5
+DEFAULT_DESKTOP_OPEN_INTERVAL = 0.5
 _PROFILE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 _LOCK_TIMEOUT_SECONDS = 3.0
 _STALE_LOCK_SECONDS = 30.0
@@ -68,29 +77,112 @@ CAJ_SELECTORS = [
     "text=CAJ 下载",
     "a:has-text('CAJ下载')",
 ]
-RISK_KEYWORDS = ("安全验证", "验证码", "滑块", "访问过于频繁", "操作过于频繁", "访问受限", "人机验证")
-VISIBLE_VERIFICATION_MARKERS = (
+CAPTCHA_TITLE_KEYWORDS = ("安全验证", "验证码", "滑块", "人机验证")
+RATE_LIMIT_TITLE_KEYWORDS = ("访问过于频繁", "操作过于频繁", "访问受限", "请求过于频繁", "下载频率过高")
+RISK_KEYWORDS = CAPTCHA_TITLE_KEYWORDS + RATE_LIMIT_TITLE_KEYWORDS
+VISIBLE_CAPTCHA_MARKERS = (
     "请完成安全验证",
     "拖动下方拼图完成验证",
     "拖动滑块",
+    "人机验证",
+    "安全验证",
+)
+VISIBLE_RATE_LIMIT_MARKERS = (
     "访问过于频繁",
     "操作过于频繁",
-    "人机验证",
+    "请求过于频繁",
+    "访问受限",
+    "下载过于频繁",
+    "下载频率过高",
+)
+VISIBLE_VERIFICATION_MARKERS = VISIBLE_CAPTCHA_MARKERS + VISIBLE_RATE_LIMIT_MARKERS
+VISIBLE_PERMISSION_MARKERS = (
+    "无下载权限",
+    "没有下载权限",
+    "权限不足",
+    "不在订购范围内",
+    "机构未订购",
+    "该机构未购买",
+    "未购买该库",
+    "余额不足",
+    "请充值",
+    "付费下载",
+    "IP不在授权范围",
+    "仅限校内",
 )
 AUTH_REDIRECT_HOSTS = ("fsso.cnki.net", "login.cnki.net", "passport.cnki.net", "carsi.edu.cn")
 AUTH_REDIRECT_PATH_HINTS = ("/idp/", "/sso/", "/cas/login", "/shibboleth", "/oauth/authorize", "/login/login")
+PAYMENT_REDIRECT_HOSTS = ("pay.cnki.net", "cashier.cnki.net", "order.cnki.net")
+PAYMENT_REDIRECT_PATH_HINTS = ("/pay/", "/orderpay", "/recharge", "/purchase")
 
 
 class RiskControlError(RuntimeError):
-    """命中知网安全验证/风控或下载受限时抛出，触发切换桌面浏览器回退。"""
+    """命中知网安全验证/滑块验证码时抛出，触发整批立即停止。"""
+
+
+class RateLimitError(RuntimeError):
+    """命中知网频控/访问受限时抛出，触发整批立即停止。"""
 
 
 class NotLoggedInError(RuntimeError):
-    """检测到未登录标记或 CARSI/SSO 认证跳转时抛出，直接提示登录而非切浏览器空转。"""
+    """检测到未登录标记或 CARSI/SSO 认证跳转时抛出，触发整批立即停止。"""
+
+
+class PermissionDeniedError(RuntimeError):
+    """检测到机构未订购、权限不足或跳转付费/充值页时抛出（单独分类，不按验证码处理）。"""
+
+
+class NoDownloadButtonError(RuntimeError):
+    """页面正常且已登录，但无对应格式的下载按钮时抛出（单独分类，不按验证码处理）。"""
 
 
 class CajOnlyError(RuntimeError):
     """文献在知网仅提供 CAJ 格式而无 PDF 下载按钮时抛出。"""
+
+
+class DownloadFailedError(RuntimeError):
+    """点击下载按钮后超时或未能落地，且非验证码/频控/未登录/权限不足原因时抛出。"""
+
+
+class _GlobalRateLimiter:
+    """进程内全局共享限速器（单调时钟 + 线程锁）。"""
+
+    def __init__(self, rps: float = DEFAULT_RATE_LIMIT_RPS) -> None:
+        self._min_interval = 1.0 / max(0.01, float(rps))
+        self._lock = threading.Lock()
+        self._last_ts: float | None = None
+
+    def acquire(self) -> float:
+        with self._lock:
+            now = time.monotonic()
+            slept = 0.0
+            if self._last_ts is not None:
+                elapsed = now - self._last_ts
+                if elapsed < self._min_interval:
+                    wait_s = self._min_interval - elapsed
+                    time.sleep(wait_s)
+                    slept = wait_s
+                    now = time.monotonic()
+            self._last_ts = now
+            return slept
+
+
+def _resolve_rps() -> float:
+    raw = (os.environ.get("CNKI_RATE_LIMIT_RPS") or "").strip()
+    if not raw:
+        return DEFAULT_RATE_LIMIT_RPS
+    try:
+        val = float(raw)
+        return val if val > 0 else DEFAULT_RATE_LIMIT_RPS
+    except ValueError:
+        return DEFAULT_RATE_LIMIT_RPS
+
+
+_SHARED_RATE_LIMITER = _GlobalRateLimiter(_resolve_rps())
+
+
+def acquire_rate_limit() -> float:
+    return _SHARED_RATE_LIMITER.acquire()
 
 
 @dataclass
@@ -186,7 +278,22 @@ def is_auth_redirect_url(url: str) -> bool:
     return False
 
 
-def _parse_positive_int_env(name: str, default: int | None) -> int | None:
+def is_payment_redirect_url(url: str) -> bool:
+    """判断页面是否跳转到知网付费/充值/无权限购买页。"""
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    path = (parsed.path or "").lower()
+    if any(host == h or host.endswith(f".{h}") for h in PAYMENT_REDIRECT_HOSTS):
+        return True
+    if any(hint in path for hint in PAYMENT_REDIRECT_PATH_HINTS):
+        return True
+    return False
+
+
+def _parse_positive_int_env(name: str, default: int) -> int:
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
@@ -197,8 +304,26 @@ def _parse_positive_int_env(name: str, default: int | None) -> int | None:
         return default
 
 
-def get_today_quota_usage() -> tuple[str, int, int | None, int | None]:
-    """返回 `(今日日期, 今日下载尝试次数, 软提醒阈值, 硬上限)`（只读）。"""
+def resolve_batch_limit(override: int | None = None) -> int:
+    """解析单批下载硬上限（默认 500 篇）。"""
+    if override is not None:
+        if override <= 0:
+            raise ValueError(f"batch_limit must be >= 1, got {override}")
+        return override
+    return _parse_positive_int_env("CNKI_BATCH_LIMIT", DEFAULT_BATCH_LIMIT)
+
+
+def resolve_daily_limit(override: int | None = None) -> int:
+    """解析单日下载硬上限（默认 3000 次）。"""
+    if override is not None:
+        if override <= 0:
+            raise ValueError(f"daily_limit must be >= 1, got {override}")
+        return override
+    return _parse_positive_int_env("CNKI_DAILY_LIMIT", DEFAULT_DAILY_LIMIT)
+
+
+def get_today_quota_usage() -> tuple[str, int, int, int]:
+    """返回 `(今日日期, 今日下载尝试次数, 软提醒阈值, 单日硬上限)`（只读）。"""
     today = datetime.date.today().isoformat()
     qpath = get_cnki_home() / "download_quota.json"
     used = 0
@@ -211,7 +336,7 @@ def get_today_quota_usage() -> tuple[str, int, int | None, int | None]:
         except (OSError, json.JSONDecodeError):
             pass
     warn_th = _parse_positive_int_env("CNKI_DAILY_WARN", DEFAULT_WARNING_THRESHOLD)
-    hard_lim = _parse_positive_int_env("CNKI_DAILY_LIMIT", None)
+    hard_lim = resolve_daily_limit()
     return today, used, warn_th, hard_lim
 
 
@@ -252,20 +377,12 @@ def _quota_lock(quota_path: Path):
 def check_and_record_attempt(
     *,
     daily_limit: int | None = None,
-    disable_limit: bool = False,
 ) -> QuotaDecision:
-    """检查可选单日硬上限并原子记录一次本地下载尝试。"""
+    """检查单日硬上限（默认 3000）并原子记录一次本地下载尝试。"""
     today = datetime.date.today().isoformat()
     qpath = get_cnki_home() / "download_quota.json"
     eff_warn = _parse_positive_int_env("CNKI_DAILY_WARN", DEFAULT_WARNING_THRESHOLD)
-    if disable_limit:
-        eff_limit = None
-    elif daily_limit is not None:
-        if daily_limit <= 0:
-            raise ValueError(f"daily_limit must be >= 1, got {daily_limit}")
-        eff_limit = daily_limit
-    else:
-        eff_limit = _parse_positive_int_env("CNKI_DAILY_LIMIT", None)
+    eff_limit = resolve_daily_limit(daily_limit)
 
     with _quota_lock(qpath):
         data: dict = {"schema": QUOTA_SCHEMA, "days": {}}
@@ -280,16 +397,16 @@ def check_and_record_attempt(
         entry = days.get(today)
         used = int(entry.get("attempts", 0)) if isinstance(entry, dict) else 0
 
-        if eff_limit is not None and used >= eff_limit:
+        if used >= eff_limit:
             return QuotaDecision(
                 allowed=False,
                 date=today,
                 used=used,
                 warning_threshold=eff_warn,
                 daily_limit=eff_limit,
-                warning_reached=(eff_warn is not None and used >= eff_warn),
+                warning_reached=(used >= eff_warn),
                 remaining=0,
-                reason=f"已达到配置的本地单日下载上限（{used}/{eff_limit}），已按安全策略停止；可传 --no-daily-limit 临时放行。",
+                reason=f"已达到本地单日下载硬上限（{used}/{eff_limit}），为避免触发知网会员协议风控/账号冻结已自动停止。",
             )
 
         new_used = used + 1
@@ -308,17 +425,16 @@ def check_and_record_attempt(
                 os.fsync(handle.fileno())
             os.replace(tmp, qpath)
         except OSError:
-            if eff_limit is not None:
-                return QuotaDecision(
-                    allowed=False,
-                    date=today,
-                    used=used,
-                    warning_threshold=eff_warn,
-                    daily_limit=eff_limit,
-                    warning_reached=False,
-                    remaining=0,
-                    reason=f"无法写入本地下载计数账本（{qpath}），启用硬上限模式下已安全中止。",
-                )
+            return QuotaDecision(
+                allowed=False,
+                date=today,
+                used=used,
+                warning_threshold=eff_warn,
+                daily_limit=eff_limit,
+                warning_reached=False,
+                remaining=0,
+                reason=f"无法写入本地下载计数账本（{qpath}），按硬上限保护策略已安全中止。",
+            )
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -328,8 +444,8 @@ def check_and_record_attempt(
         used=new_used,
         warning_threshold=eff_warn,
         daily_limit=eff_limit,
-        warning_reached=(eff_warn is not None and new_used >= eff_warn),
-        remaining=(eff_limit - new_used) if eff_limit is not None else None,
+        warning_reached=(new_used >= eff_warn),
+        remaining=max(0, eff_limit - new_used),
     )
 
 
@@ -548,8 +664,11 @@ def open_urls_in_desktop_browser(
     urls: list[str],
     desktop_browsers: dict[str, Path] | None = None,
     preferred: str = "auto",
+    *,
+    max_tabs: int = DEFAULT_DESKTOP_OPEN_MAX_TABS,
+    interval: float = DEFAULT_DESKTOP_OPEN_INTERVAL,
 ) -> str:
-    """风控兜底：直接调用本机现有桌面浏览器打开失败的知网摘要页，复用用户日常登录态人工下载。"""
+    """显式开启 `--open-in-desktop` 时的桌面浏览器辅助打开：限制最多打开 `max_tabs` 个标签页并带间隔。"""
     desktop = desktop_browsers if desktop_browsers is not None else detect_desktop_browsers()
     chosen_key: str | None = None
     order = ["msedge", "chrome", "firefox"]
@@ -560,15 +679,25 @@ def open_urls_in_desktop_browser(
             chosen_key = k
             break
 
+    safe_limit = max(1, int(max_tabs))
+    to_open = urls[:safe_limit]
+    safe_interval = max(0.0, float(interval))
+
     if chosen_key:
         exe = str(desktop[chosen_key])
-        for u in urls:
+        for idx, u in enumerate(to_open):
             subprocess.Popen([exe, u], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return f"桌面 {chosen_key}（{exe}）"
+            if idx + 1 < len(to_open) and safe_interval > 0:
+                time.sleep(safe_interval)
+        extra = f"（已限制仅打开前 {len(to_open)}/{len(urls)} 条）" if len(urls) > len(to_open) else ""
+        return f"桌面 {chosen_key}（{exe}）{extra}"
 
-    for u in urls:
+    for idx, u in enumerate(to_open):
         webbrowser.open_new_tab(u)
-    return "系统默认桌面浏览器"
+        if idx + 1 < len(to_open) and safe_interval > 0:
+            time.sleep(safe_interval)
+    extra = f"（已限制仅打开前 {len(to_open)}/{len(urls)} 条）" if len(urls) > len(to_open) else ""
+    return f"系统默认桌面浏览器{extra}"
 
 
 def _copy_locked_tolerant(src: Path, dst: Path, attempts: int = 3) -> bool:
@@ -648,18 +777,39 @@ def _safe_filename(name: str) -> str:
 
 
 def validate_downloaded_file(path: Path) -> None:
-    """校验落地文件非空且 PDF 文件头为真实 %PDF-（拦截 HTML 错误/验证页伪装）。"""
+    """校验落地文件非空且 PDF 文件头为真实 %PDF-（精准区分验证/频控/未登录/权限不足 HTML 伪装）。"""
     if not path.is_file() or path.stat().st_size == 0:
         path.unlink(missing_ok=True)
         raise RiskControlError("下载落地文件为空（0 字节），可能触发了知网拦截。")
 
-    head = path.read_bytes()[:64]
+    sample = path.read_bytes()[:4096]
+    head = sample[:64]
     if path.suffix.lower() == ".pdf" and not head.startswith(b"%PDF-"):
         head_lower = head.lstrip().lower()
         path.unlink(missing_ok=True)
         if head_lower.startswith((b"<!doctype", b"<html", b"<script")):
-            raise RiskControlError("下载返回了 HTML 页面而非真实 PDF（可能命中安全验证或登录过期）。")
-        raise RiskControlError("下载文件头不是合法 %PDF- 格式，已自动清理无效文件。")
+            text = sample.decode("utf-8", errors="ignore")
+            if any(k in text for k in VISIBLE_RATE_LIMIT_MARKERS):
+                raise RateLimitError("下载返回了频控提示 HTML 页面而非真实 PDF。")
+            if any(k in text for k in VISIBLE_PERMISSION_MARKERS):
+                raise PermissionDeniedError("下载返回了权限不足/付费提示 HTML 页面而非真实 PDF。")
+            if any(k in text for k in ("登录", "fsso", "CARSI", "统一身份认证")):
+                raise NotLoggedInError("下载返回了登录认证 HTML 页面而非真实 PDF，请先完成机构登录。")
+            raise RiskControlError("下载返回了 HTML 页面而非真实 PDF（可能命中安全验证/验证码）。")
+        raise DownloadFailedError("下载文件头不是合法 %PDF- 格式，已自动清理无效文件。")
+
+
+def _has_visible_markers(page, markers: tuple[str, ...]) -> bool:
+    for marker in markers:
+        try:
+            matches = page.get_by_text(marker, exact=False)
+            count = min(matches.count(), 5)
+            for idx in range(count):
+                if matches.nth(idx).is_visible():
+                    return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
 
 
 def has_visible_tencent_captcha(page) -> bool:
@@ -677,18 +827,21 @@ def has_visible_tencent_captcha(page) -> bool:
         return False
 
 
+def has_visible_captcha_text(page) -> bool:
+    return _has_visible_markers(page, VISIBLE_CAPTCHA_MARKERS)
+
+
+def has_visible_rate_limit_text(page) -> bool:
+    return _has_visible_markers(page, VISIBLE_RATE_LIMIT_MARKERS)
+
+
+def has_visible_permission_denied(page) -> bool:
+    return _has_visible_markers(page, VISIBLE_PERMISSION_MARKERS)
+
+
 def has_visible_verification_text(page) -> bool:
     """仅检测实际可见的验证/频控文案，避免隐藏验证码 DOM 误报。"""
-    for marker in VISIBLE_VERIFICATION_MARKERS:
-        try:
-            matches = page.get_by_text(marker, exact=False)
-            count = min(matches.count(), 5)
-            for idx in range(count):
-                if matches.nth(idx).is_visible():
-                    return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
+    return has_visible_captcha_text(page) or has_visible_rate_limit_text(page)
 
 
 def is_not_logged_in(page) -> bool:
@@ -716,22 +869,33 @@ def _has_any_selector(page, selectors: list[str]) -> bool:
     return False
 
 
+def _check_page_block_or_permission(page, *, stage: str = "打开页面") -> None:
+    current_url = str(getattr(page, "url", "") or "")
+    if is_auth_redirect_url(current_url):
+        raise NotLoggedInError(f"{stage}后跳转至登录/CARSI/SSO 认证页（{current_url.split('?')[0]}），请先完成机构登录。")
+    if is_payment_redirect_url(current_url):
+        raise PermissionDeniedError(f"{stage}后跳转至付费/充值页（{current_url.split('?')[0]}），当前账号或机构无该文献下载权限。")
+    if has_visible_tencent_captcha(page) or has_visible_captcha_text(page):
+        raise RiskControlError(f"{stage}后检测到知网可见安全验证或腾讯滑块验证码")
+    if has_visible_rate_limit_text(page):
+        raise RateLimitError(f"{stage}后检测到知网频控/访问过于频繁提示")
+    if has_visible_permission_denied(page):
+        raise PermissionDeniedError(f"{stage}后页面显示无下载权限/未订购或需付费下载")
+
+
 def download_one(page, url: str, out_dir: Path, *, file_format: str = "pdf") -> Path:
     from playwright.sync_api import TimeoutError as PwTimeout
 
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2500)
 
-    current_url = str(getattr(page, "url", "") or "")
-    if is_auth_redirect_url(current_url):
-        raise NotLoggedInError(f"页面已跳转至登录/CARSI/SSO 认证页（{current_url.split('?')[0]}），请先完成机构登录。")
-
-    if has_visible_tencent_captcha(page) or has_visible_verification_text(page):
-        raise RiskControlError("页面正显示知网可见安全验证或腾讯滑块验证码")
+    _check_page_block_or_permission(page, stage="打开摘要页")
 
     title = page.title() or ""
-    if any(k in title for k in RISK_KEYWORDS):
-        raise RiskControlError(f"页面命中知网风控/安全验证（标题：{title}）")
+    if any(k in title for k in RATE_LIMIT_TITLE_KEYWORDS):
+        raise RateLimitError(f"页面命中知网频控限制（标题：{title}）")
+    if any(k in title for k in CAPTCHA_TITLE_KEYWORDS):
+        raise RiskControlError(f"页面命中知网安全验证/验证码（标题：{title}）")
     if not title or "404" in title or "Error" in title:
         raise RuntimeError(f"摘要页打开异常（标题：{title or '空白'}）")
 
@@ -749,12 +913,22 @@ def download_one(page, url: str, out_dir: Path, *, file_format: str = "pdf") -> 
     if fmt == "pdf" and not _has_any_selector(page, PDF_SELECTORS) and _has_any_selector(page, CAJ_SELECTORS):
         raise CajOnlyError("该文献在知网仅提供 CAJ 格式，无 PDF 下载按钮（可传 --format caj 下载 CAJ）")
 
-    last_err: Exception | None = None
+    visible_buttons: list[tuple[Any, str]] = []
     for sel, default_ext in tagged_selectors:
         loc = page.locator(sel).first
         try:
-            if loc.count() == 0 or not loc.is_visible():
-                continue
+            if loc.count() > 0 and loc.is_visible():
+                visible_buttons.append((loc, default_ext))
+        except Exception:  # noqa: BLE001
+            continue
+
+    if not visible_buttons:
+        _check_page_block_or_permission(page, stage="检索下载按钮")
+        raise NoDownloadButtonError(f"摘要页已正常打开但未找到可见的 {fmt.upper()} 下载按钮（该文献可能无对应全文或暂未开放下载）。")
+
+    last_err: Exception | None = None
+    for loc, default_ext in visible_buttons:
+        try:
             with page.expect_download(timeout=20000) as dl_info:
                 loc.click()
             d = dl_info.value
@@ -769,22 +943,17 @@ def download_one(page, url: str, out_dir: Path, *, file_format: str = "pdf") -> 
             d.save_as(str(out))
             validate_downloaded_file(out)
             return out
-        except RiskControlError:
+        except (RiskControlError, RateLimitError, NotLoggedInError, PermissionDeniedError, DownloadFailedError):
             raise
         except PwTimeout as e:
             last_err = e
-            post_url = str(getattr(page, "url", "") or "")
-            if is_auth_redirect_url(post_url):
-                raise NotLoggedInError(f"点击下载后跳转至登录/CARSI 认证页（{post_url.split('?')[0]}），请先完成机构登录。") from e
+            _check_page_block_or_permission(page, stage="点击下载")
         except Exception as e:  # noqa: BLE001
             last_err = e
+            _check_page_block_or_permission(page, stage="点击下载")
 
-    if is_auth_redirect_url(str(getattr(page, "url", "") or "")):
-        raise NotLoggedInError("点击下载后跳转至认证登录页，请先完成机构登录。")
-    if has_visible_tencent_captcha(page) or has_visible_verification_text(page):
-        raise RiskControlError("点击下载后触发知网可见安全验证/滑块验证码")
-
-    raise RiskControlError(f"未触发 {fmt.upper()} 下载（可能遭遇风控拦截、权限不足或该文献无对应格式；最后错误：{last_err}）")
+    _check_page_block_or_permission(page, stage="点击下载")
+    raise DownloadFailedError(f"点击 {fmt.upper()} 下载按钮后未收到文件响应（最后错误：{last_err}）")
 
 
 def write_download_manifest(
@@ -841,25 +1010,43 @@ def _download_urls_on_page(
     delay: float,
     file_format: str,
     *,
+    batch_limit: int | None = None,
     daily_limit: int | None = None,
-    disable_daily_limit: bool = False,
     warned_state: dict[str, bool] | None = None,
 ) -> list[DownloadRecord]:
     records: list[DownloadRecord] = []
     warned = warned_state if warned_state is not None else {"printed": False}
+    eff_batch_limit = resolve_batch_limit(batch_limit)
+    eff_daily_limit = resolve_daily_limit(daily_limit)
+
+    def _stop_batch(trigger_url: str, status: str, err_msg: str, remaining_urls: list[str]) -> None:
+        print(f"    [整批立即中止/{status}] {err_msg}", file=sys.stderr, flush=True)
+        records.append(DownloadRecord(url=trigger_url, status=status, engine=engine_name, error=err_msg, retryable=False))
+        if remaining_urls:
+            stop_reason = f"前序文献触发 {status}，已按安全策略立即停止本批剩余 {len(remaining_urls)} 篇"
+            print(f"    [已停止剩余 {len(remaining_urls)} 篇] 绝不继续请求或切浏览器重试。", file=sys.stderr, flush=True)
+            for rem_url in remaining_urls:
+                records.append(DownloadRecord(url=rem_url, status="skipped_after_block", engine=engine_name, error=stop_reason, retryable=False))
 
     for i, url in enumerate(urls, 1):
-        quota = check_and_record_attempt(daily_limit=daily_limit, disable_limit=disable_daily_limit)
+        if (i - 1) >= eff_batch_limit:
+            reason = f"已达到单批下载硬上限（{eff_batch_limit} 篇），为避免触发知网会员协议风控已自动停止本批剩余下载。"
+            print(f"  [单批上限中止] {reason}", file=sys.stderr, flush=True)
+            for rem_url in urls[i - 1 :]:
+                records.append(DownloadRecord(url=rem_url, status="batch_limit_reached", engine=engine_name, error=reason, retryable=False))
+            break
+
+        quota = check_and_record_attempt(daily_limit=eff_daily_limit)
         if quota.warning_reached and not warned["printed"]:
             print(
-                f"  [日频提醒] 今日本地累计知网下载尝试已达 {quota.used} 次"
-                f"（提醒阈值 {quota.warning_threshold}），请注意控制频率以防触发高校出口 IP 或账号限制。",
+                f"  [日频提醒] 今日本地累计知网下载尝试已达 {quota.used}/{quota.daily_limit} 次"
+                f"（软提醒阈值 {quota.warning_threshold}），请注意控制频率。",
                 file=sys.stderr,
                 flush=True,
             )
             warned["printed"] = True
         if not quota.allowed:
-            print(f"  [日上限中止] {quota.reason}", file=sys.stderr, flush=True)
+            print(f"  [单日上限中止] {quota.reason}", file=sys.stderr, flush=True)
             for rem_url in urls[i - 1 :]:
                 records.append(
                     DownloadRecord(
@@ -872,6 +1059,7 @@ def _download_urls_on_page(
                 )
             break
 
+        acquire_rate_limit()
         print(f"  [{engine_name}] [{i}/{len(urls)}] 正在下载...", flush=True)
         try:
             out = download_one(page, url, out_dir, file_format=file_format)
@@ -879,14 +1067,26 @@ def _download_urls_on_page(
             print(f"    成功：{out}（{size:,} 字节）", flush=True)
             records.append(DownloadRecord(url=url, status="success", path=str(out), size_bytes=size, engine=engine_name))
         except NotLoggedInError as e:
-            print(f"    需登录(auth_required)：{e}", file=sys.stderr, flush=True)
-            records.append(DownloadRecord(url=url, status="auth_required", engine=engine_name, error=str(e), retryable=False))
+            _stop_batch(url, "auth_required", str(e), urls[i:])
+            break
+        except RateLimitError as e:
+            _stop_batch(url, "rate_limited", str(e), urls[i:])
+            break
+        except RiskControlError as e:
+            _stop_batch(url, "captcha_blocked", str(e), urls[i:])
+            break
+        except PermissionDeniedError as e:
+            print(f"    权限不足(permission_denied)：{e}", file=sys.stderr, flush=True)
+            records.append(DownloadRecord(url=url, status="permission_denied", engine=engine_name, error=str(e), retryable=False))
+        except NoDownloadButtonError as e:
+            print(f"    无下载按钮(no_download_button)：{e}", file=sys.stderr, flush=True)
+            records.append(DownloadRecord(url=url, status="no_download_button", engine=engine_name, error=str(e), retryable=False))
         except CajOnlyError as e:
             print(f"    仅CAJ(caj_only)：{e}", file=sys.stderr, flush=True)
             records.append(DownloadRecord(url=url, status="caj_only", engine=engine_name, error=str(e), retryable=False))
-        except RiskControlError as e:
-            print(f"    风控/验证(captcha_blocked)：{e}", file=sys.stderr, flush=True)
-            records.append(DownloadRecord(url=url, status="captcha_blocked", engine=engine_name, error=str(e), retryable=True))
+        except DownloadFailedError as e:
+            print(f"    下载失败(download_failed)：{e}", file=sys.stderr, flush=True)
+            records.append(DownloadRecord(url=url, status="download_failed", engine=engine_name, error=str(e), retryable=False))
         except Exception as e:  # noqa: BLE001
             err_str = str(e)
             status = "invalid_page" if "摘要页打开异常" in err_str else "error"
@@ -905,8 +1105,8 @@ def _try_download_batch_with_engine(
     delay: float,
     file_format: str = "pdf",
     *,
+    batch_limit: int | None = None,
     daily_limit: int | None = None,
-    disable_daily_limit: bool = False,
     warned_state: dict[str, bool] | None = None,
 ) -> list[DownloadRecord]:
     from playwright.sync_api import sync_playwright
@@ -929,8 +1129,8 @@ def _try_download_batch_with_engine(
                     out_dir,
                     delay,
                     file_format,
+                    batch_limit=batch_limit,
                     daily_limit=daily_limit,
-                    disable_daily_limit=disable_daily_limit,
                     warned_state=warned_state,
                 )
             finally:
@@ -965,8 +1165,8 @@ def _try_download_batch_with_engine(
                 out_dir,
                 delay,
                 file_format,
+                batch_limit=batch_limit,
                 daily_limit=daily_limit,
-                disable_daily_limit=disable_daily_limit,
                 warned_state=warned_state,
             )
         finally:
@@ -977,7 +1177,7 @@ def _try_download_batch_with_engine(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="知网论文 PDF/CAJ 下载（多浏览器风控回退、清单续下与可选 CDP）")
+    parser = argparse.ArgumentParser(description="知网论文 PDF/CAJ 下载（撞码即停、单批/单日硬上限与全局限速、清单续下与可选 CDP）")
     parser.add_argument("urls", nargs="*", help="文章摘要页 URL")
     parser.add_argument("--file", "-f", help="包含 URL 的文本文件，每行一个（可直接传 failed_urls.txt 续下）")
     parser.add_argument("--out", "-o", default=str(get_default_out_dir()), help="保存目录（默认 ~/Downloads/知网文献）")
@@ -996,19 +1196,21 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("CNKI_CDP_URL"),
         help="可选：通过 CDP 直连已启动调试端口的现有浏览器（如 http://127.0.0.1:9222）",
     )
-    parser.add_argument("--daily-limit", type=int, default=None, help="可选：本地单日下载尝试硬上限（默认仅 100 次软提醒）")
-    parser.add_argument("--no-daily-limit", action="store_true", help="临时关闭单日硬上限（保留计数与软提醒）")
-    parser.add_argument("--no-fallback", action="store_true", help="禁用遇风控/失败后自动切换其他桌面浏览器重试")
+    parser.add_argument("--batch-limit", type=int, default=None, help="单批下载硬上限（默认 500 篇；也可设 CNKI_BATCH_LIMIT）")
+    parser.add_argument("--daily-limit", type=int, default=None, help="本地单日下载尝试硬上限（默认 3000 次，达 100 次软提醒；也可设 CNKI_DAILY_LIMIT）")
+    parser.add_argument("--no-fallback", action="store_true", help="禁用浏览器启动失败时自动切换其他本地桌面浏览器")
     parser.add_argument(
         "--open-in-desktop",
         action="store_true",
-        help="若所有自动化浏览器仍因风控失败，调用本机现有桌面浏览器直接打开失败链接供人工完成下载",
+        help="显式开启：遇验证码/频控中止时，用桌面浏览器打开受阻链接（默认关闭，且最多打开 5 个标签页并带间隔）",
     )
     parser.add_argument("--list-browsers", action="store_true", help="仅探测并列出本机可用浏览器后退出")
     args = parser.parse_args(argv)
 
     if args.delay < 0:
         parser.error("--delay 不能为负数")
+    if args.batch_limit is not None and args.batch_limit < 1:
+        parser.error("--batch-limit 必须为正整数（>= 1）")
     if args.daily_limit is not None and args.daily_limit < 1:
         parser.error("--daily-limit 必须为正整数（>= 1）")
 
@@ -1107,45 +1309,49 @@ def main(argv: list[str] | None = None) -> int:
         profile = mcp_profile
         print(f"直接使用原档案：{profile}", flush=True)
 
-    pending = list(urls)
-    succeeded_records: list[DownloadRecord] = []
-    permanent_failures: list[DownloadRecord] = []
-    retryable_failures: list[DownloadRecord] = []
+    all_records: list[DownloadRecord] = []
     warned_state = {"printed": False}
+    launched = False
+    last_launch_error = ""
 
     try:
         for idx, engine in enumerate(plan):
-            if not pending:
-                break
             if idx > 0:
-                print(f"\n触发风控/故障回退：切换至【{engine['name']}】重试剩余 {len(pending)} 篇...", flush=True)
+                print(f"\n上一浏览器启动异常，切换至【{engine['name']}】尝试启动...", flush=True)
             try:
-                batch_records = _try_download_batch_with_engine(
+                all_records = _try_download_batch_with_engine(
                     engine=engine,
-                    urls=pending,
+                    urls=urls,
                     out_dir=out_dir,
                     profile=profile,
                     delay=args.delay,
                     file_format=args.format,
+                    batch_limit=args.batch_limit,
                     daily_limit=args.daily_limit,
-                    disable_daily_limit=args.no_daily_limit,
                     warned_state=warned_state,
                 )
-                succeeded_records.extend(r for r in batch_records if r.status == "success")
-                permanent_failures.extend(r for r in batch_records if r.status != "success" and not r.retryable)
-                retryable_failures = [r for r in batch_records if r.status != "success" and r.retryable]
-                pending = [r.url for r in retryable_failures]
+                launched = True
+                # 只要浏览器成功启动并执行，绝不再切换其他浏览器重试（撞码/频控/未登录已整批停止）
+                break
             except Exception as exc:  # noqa: BLE001
-                print(f"  引擎【{engine['name']}】启动或运行异常：{exc}", file=sys.stderr, flush=True)
-                retryable_failures = [
-                    DownloadRecord(url=u, status="error", engine=engine["name"], error=str(exc), retryable=True)
-                    for u in pending
-                ]
+                last_launch_error = str(exc)
+                print(f"  引擎【{engine['name']}】启动或连接异常：{exc}", file=sys.stderr, flush=True)
     finally:
         if use_temp_profile:
             shutil.rmtree(profile, ignore_errors=True)
 
-    all_records = succeeded_records + permanent_failures + retryable_failures
+    if not launched:
+        all_records = [
+            DownloadRecord(
+                url=u,
+                status="error",
+                engine=chain_names[-1] if chain_names else "",
+                error=last_launch_error or "所有浏览器引擎均未能启动",
+                retryable=False,
+            )
+            for u in urls
+        ]
+
     manifest_path, failed_path = write_download_manifest(
         out_dir,
         all_records,
@@ -1153,16 +1359,17 @@ def main(argv: list[str] | None = None) -> int:
         browser_chain=chain_names,
     )
 
-    risk_remaining = [r.url for r in retryable_failures]
-    if risk_remaining and args.open_in_desktop:
-        used = open_urls_in_desktop_browser(risk_remaining, desktop_browsers=desktop_browsers, preferred=args.browser)
+    block_urls = [r.url for r in all_records if r.status in ("captcha_blocked", "rate_limited", "auth_required")]
+    if block_urls and args.open_in_desktop:
+        used = open_urls_in_desktop_browser(block_urls, desktop_browsers=desktop_browsers, preferred=args.browser)
         print(
-            f"\n自动浏览器通道仍受风控/受限（剩余 {len(risk_remaining)} 篇），已调用【{used}】打开这些知网摘要页。\n"
-            f"请在桌面浏览器中人工完成验证并点击下载，完成后归入本次任务目录：{out_dir}",
+            f"\n已按显式参数 --open-in-desktop 调用【{used}】打开受阻链接（共 {len(block_urls)} 条）。\n"
+            f"请在桌面浏览器中人工完成验证/登录后，再使用 failed_urls.txt 续下或归入本次任务目录：{out_dir}",
             flush=True,
         )
 
-    all_failures = permanent_failures + retryable_failures
+    succeeded_records = [r for r in all_records if r.status == "success"]
+    all_failures = [r for r in all_records if r.status != "success"]
     unresolved_count = len(all_failures)
     print(f"\n完成：自动下载成功 {len(succeeded_records)} 篇，未自动完成 {unresolved_count} 篇，保存位置：{out_dir}")
     print(f"下载清单：{manifest_path}")

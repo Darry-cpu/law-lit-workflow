@@ -34,11 +34,11 @@ def download_papers(
     browser: str | None = None,
     cdp_url: str | None = None,
     delay: float = 4.0,
+    batch_limit: int | None = None,
     daily_limit: int | None = None,
-    disable_daily_limit: bool = False,
-    open_in_desktop_on_block: bool = True,
+    open_in_desktop_on_block: bool = False,
 ) -> str:
-    """下载知网论文 PDF/CAJ 到本地（自动输出 download_manifest.json 与 failed_urls.txt 供断点续下）。
+    """下载知网论文 PDF/CAJ 到本地（撞码即停、单批 500/单日 3000 硬上限与全局限速、自动输出清单与 failed_urls.txt）。
 
     Args:
         urls: 知网官方域名（kns.cnki.net / *.cnki.net）文章摘要页 URL 列表
@@ -47,15 +47,17 @@ def download_papers(
         browser: 首选浏览器（auto / msedge / chrome / playwright / system），默认读取 CNKI_DL_BROWSER 或 auto
         cdp_url: 可选：通过 CDP 直连已启动调试端口的现有浏览器（如 http://127.0.0.1:9222）
         delay: 每篇之间的间隔秒数（默认 4.0）
-        daily_limit: 可选：本地单日下载尝试硬上限（默认不限，仅 100 次软提醒）
-        disable_daily_limit: 临时跳过已配置的 CNKI_DAILY_LIMIT 硬上限（保留计数与提醒）
-        open_in_desktop_on_block: 当自动通道仍因风控失败时，是否调用桌面现有浏览器打开失败链接供人工下载
+        batch_limit: 单批下载硬上限（默认 500 篇；也可设 CNKI_BATCH_LIMIT）
+        daily_limit: 本地单日下载尝试硬上限（默认 3000 次，达 100 次软提醒；也可设 CNKI_DAILY_LIMIT）
+        open_in_desktop_on_block: 显式开启遇验证码/频控中止时用桌面浏览器打开受阻链接（默认 False，最多 5 个标签页并带间隔）
 
     Returns:
-        每篇论文的下载结果说明、清单路径及（如有失败）failed_urls.txt 续下路径。
+        每篇论文的下载结果说明、清单路径及（如有未完成项）failed_urls.txt 续下路径。
     """
     if not urls:
         return "请提供至少一个文章 URL"
+    if batch_limit is not None and batch_limit < 1:
+        return "参数 batch_limit 必须为正整数（>= 1）"
     if daily_limit is not None and daily_limit < 1:
         return "参数 daily_limit 必须为正整数（>= 1）"
 
@@ -106,10 +108,10 @@ def download_papers(
             cmd += ["--out", out_dir]
         if effective_cdp:
             cmd += ["--cdp-url", effective_cdp]
+        if batch_limit is not None:
+            cmd += ["--batch-limit", str(batch_limit)]
         if daily_limit is not None:
             cmd += ["--daily-limit", str(daily_limit)]
-        if disable_daily_limit:
-            cmd += ["--no-daily-limit"]
         if open_in_desktop_on_block:
             cmd += ["--open-in-desktop"]
 
@@ -144,9 +146,9 @@ def download_papers(
     if proc.returncode == 0:
         prefix = "全部下载成功。"
     elif proc.returncode == 1:
-        prefix = "部分下载成功（其余已按风控回退策略处理，可用 failed_urls.txt 续下）。"
+        prefix = "部分下载成功（其余已按安全策略中止或标记，请查看清单与 failed_urls.txt）。"
     else:
-        prefix = "下载未自动完成（请查看状态码与 download_manifest.json；若已转交桌面浏览器，完成验证后归入目标目录）。"
+        prefix = "下载未自动完成（遇验证码、频控、未登录或上限已立即停止，请查看状态码与 download_manifest.json）。"
     body = f"{prefix}\n{report}" if report else prefix
     return f"{rejected_note}{body}"
 

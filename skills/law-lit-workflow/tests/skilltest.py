@@ -1580,6 +1580,92 @@ print("OK")
         rc_bt != 0 and '"--register-mcp", "--no-taiwan"' in setup_env_src,
     )
 
+    # 68) 回归：cnki_downloader 撞码即停、权限/无按钮单独分类、单批500/单日3000硬上限到线即停
+    dl_hardening_code = f'''
+import os, sys, pathlib
+from unittest.mock import MagicMock, patch
+sys.path.insert(0, r"{SCR / 'cnki_downloader'}")
+import download as dl
+
+tmp_home = pathlib.Path(r"{tmp}") / "dl_harden_home"
+os.environ["CNKI_MCP_HOME"] = str(tmp_home)
+os.environ.pop("CNKI_BATCH_LIMIT", None)
+os.environ.pop("CNKI_DAILY_LIMIT", None)
+assert dl.resolve_batch_limit() == 500 and dl.resolve_daily_limit() == 3000
+
+out_d = tmp_home / "out"
+out_d.mkdir(parents=True, exist_ok=True)
+ok_pdf = out_d / "ok.pdf"
+ok_pdf.write_bytes(b"%PDF-1.7\\nok")
+u1 = "https://kns.cnki.net/kcms2/article/abstract?v=h1"
+u2 = "https://kns.cnki.net/kcms2/article/abstract?v=h2"
+u3 = "https://kns.cnki.net/kcms2/article/abstract?v=h3"
+called = []
+def fake_dl(page, url, o, *, file_format="pdf"):
+    called.append(url)
+    if url == u1:
+        return ok_pdf
+    if url == u2:
+        raise dl.RiskControlError("滑块验证")
+    raise AssertionError("should stop on first captcha")
+
+with patch.object(dl, "acquire_rate_limit", return_value=0.0), patch.object(dl, "download_one", side_effect=fake_dl):
+    recs = dl._download_urls_on_page(MagicMock(), "桌面 msedge", [u1, u2, u3], out_d, delay=0, file_format="pdf")
+assert called == [u1, u2], called
+assert [r.status for r in recs] == ["success", "captcha_blocked", "skipped_after_block"], recs
+
+# 权限不足与无按钮单独分类
+def fake_dl_perm(page, url, o, *, file_format="pdf"):
+    if url == u1:
+        raise dl.PermissionDeniedError("未订购")
+    raise dl.NoDownloadButtonError("无按钮")
+with patch.object(dl, "acquire_rate_limit", return_value=0.0), patch.object(dl, "download_one", side_effect=fake_dl_perm):
+    recs2 = dl._download_urls_on_page(MagicMock(), "桌面 msedge", [u1, u2], out_d, delay=0, file_format="pdf")
+assert [r.status for r in recs2] == ["permission_denied", "no_download_button"], recs2
+
+# 单批硬上限到线即停
+with patch.object(dl, "acquire_rate_limit", return_value=0.0), patch.object(dl, "download_one", return_value=ok_pdf) as m_lim:
+    recs3 = dl._download_urls_on_page(MagicMock(), "桌面 msedge", [u1, u2, u3], out_d, delay=0, file_format="pdf", batch_limit=1, daily_limit=10)
+assert m_lim.call_count == 1
+assert [r.status for r in recs3] == ["success", "batch_limit_reached", "batch_limit_reached"], recs3
+print("OK")
+'''
+    rc_dh, o_dh = run([PY_MAIN, "-c", dl_hardening_code])
+    check(
+        "回归：cnki_downloader 撞码即停、权限/无按钮单列与单批/单日默认硬上限生效",
+        rc_dh == 0 and "OK" in o_dh,
+        o_dh[-180:] if rc_dh != 0 else "",
+    )
+
+    # 69) 回归：cnki_preflight 不跨服务误杀 cnki-search-dl-mcp，且 setup_cnki_mcp 幂等修补全局共享限速器
+    pf_rl_code = f'''
+import sys, pathlib
+sys.path.insert(0, r"{SCR}")
+import cnki_preflight as pf
+import setup_cnki_mcp as scm
+
+procs = [
+    {{"ProcessId": 1001, "ParentProcessId": 1, "CreationDate": "/Date(1700000000000)/", "CommandLine": "cnki-search-dl-mcp serve --transport stdio"}},
+    {{"ProcessId": 1002, "ParentProcessId": 1001, "CreationDate": "/Date(1700000001000)/", "CommandLine": "msedge.exe --user-data-dir=~/.cnki-mcp/profiles/default"}},
+    {{"ProcessId": 2001, "ParentProcessId": 1, "CreationDate": "/Date(1700000002000)/", "CommandLine": "cnki-mcp serve --transport stdio"}},
+]
+info = pf.classify(procs)
+assert 1001 in info["unified_servers"] and 1001 not in info["mcp_dup"] and 1002 not in info["orphans"], info
+
+rl_file = pathlib.Path(r"{tmp}") / "fake_rl.py"
+rl_file.write_text("class RateLimiter:\\n    def acquire(self): pass\\ndef rate_limited():\\n    RateLimiter().acquire()\\n", encoding="utf-8")
+st1, _ = scm.patch_ratelimit(rl_file)
+st2, _ = scm.patch_ratelimit(rl_file)
+assert st1 == "patched" and st2 == "already_patched" and "_get_shared_rate_limiter().acquire()" in rl_file.read_text(encoding="utf-8")
+print("OK")
+'''
+    rc_pr, o_pr = run([PY_MAIN, "-c", pf_rl_code])
+    check(
+        "回归：cnki_preflight 服务家族隔离不误杀，且 setup_cnki_mcp 幂等修补全局限速器",
+        rc_pr == 0 and "OK" in o_pr,
+        o_pr[-180:] if rc_pr != 0 else "",
+    )
+
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
